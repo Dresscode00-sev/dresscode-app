@@ -1,6 +1,7 @@
 // منطق الشغل: الفساتين، الأنواع والمقاسات، ومحتوى الموقع.
 import { db, uid } from './db.js';
 import { SITE, SAMPLE } from './seed.js';
+import { user, must } from './auth.js';
 
 export const STATUSES = [
   { id: 'available', label: 'متاح', tone: 'ok' },
@@ -124,6 +125,7 @@ export async function saveDress(d) {
 }
 
 export async function deleteDress(d) {
+  must('dress.delete');
   const active = (await db.byIndex('bookings', 'dressId', d.id)).filter((b) => b.status === 'reserved' || b.status === 'out');
   if (active.length) throw new Error(`الفستان ده عليه ${active.length} حجز شغال. الغيه أو خلّصيه الأول.`);
   for (const p of await db.byIndex('photos', 'dressId', d.id)) await db.del('photos', p.id);
@@ -133,7 +135,8 @@ export async function deleteDress(d) {
 }
 
 export async function log(kind, ref, text) {
-  await db.put('log', { id: uid(), at: Date.now(), kind, ref, text, by: (await db.meta('user', {}))?.name || 'الأدمن' });
+  // كل حركة بتتسجل باسم اللي عملتها
+  await db.put('log', { id: uid(), at: Date.now(), kind, ref, text, by: user()?.name || 'الأدمن', byId: user()?.id || null });
 }
 
 // أرقام مصر: 01xxxxxxxxx → 201xxxxxxxxx (الصيغة اللي الواتساب عايزها)

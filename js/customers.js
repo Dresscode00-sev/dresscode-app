@@ -4,6 +4,7 @@ import { db, uid } from './db.js';
 import { log, normalizePhone, validPhone } from './store.js';
 import { summary, isActive } from './bookings.js';
 import { today, addDays, iso } from './dates.js';
+import { must, sealImage, openImage } from './auth.js';
 
 export const TAG_SUGGEST = ['VIP', 'عروسة', 'بتحب العروض', 'جارة المحل', 'جات من تيك توك', 'جات من فيسبوك', 'متعبة'];
 
@@ -79,6 +80,7 @@ export async function phoneTaken(phone, exceptId) {
 }
 
 export async function deleteCustomer(c) {
+  must('customer.delete');
   const bs = await db.byIndex('bookings', 'customerId', c.id);
   if (bs.length) throw new Error(`العميلة دي عليها ${bs.length} حجز، فمينفعش تتمسح عشان حسابات الحجوزات.`);
   for (const x of await db.byIndex('idcards', 'customerId', c.id)) await db.del('idcards', x.id);
@@ -87,8 +89,9 @@ export async function deleteCustomer(c) {
 }
 
 // ---------- صورة البطاقة ----------
-// بتتصغّر لـ 1600 بكسل (كفاية تتقري بوضوح) وبتتحفظ على الجهاز بس
+// بتتصغّر لـ 1600 بكسل (كفاية تتقري بوضوح) وبتتحفظ على الجهاز بس، ومتشفرة لو الحماية متفعّلة
 export async function saveIdCard(customer, side, file) {
+  must('id.add');
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { bmp = await createImageBitmap(file); }
   const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
@@ -97,11 +100,13 @@ export async function saveIdCard(customer, side, file) {
   bmp.close?.();
   const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 });
   for (const old of (await db.byIndex('idcards', 'customerId', customer.id)).filter((o) => o.side === side)) await db.del('idcards', old.id);
-  await db.put('idcards', { id: uid(), customerId: customer.id, side, blob, at: Date.now() });
+  await db.put('idcards', { id: uid(), customerId: customer.id, side, at: Date.now(), ...(await sealImage(blob)) });
   await log('idcard', customer.id, `صورة بطاقة (${side === 'front' ? 'وش' : 'ضهر'}): ${customer.name}`);
 }
 export const idCards = (customerId) => db.byIndex('idcards', 'customerId', customerId);
+export const idCardBlob = (card) => openImage(card);
 export async function deleteIdCard(card, customer) {
+  must('id.view');
   await db.del('idcards', card.id);
   await log('idcard', customer.id, `مسح صورة بطاقة: ${customer.name}`);
 }
@@ -128,6 +133,7 @@ export const campaigns = () => db.meta('campaigns', []);
 
 // ملف للإكسيل أو لقايمة بث في واتساب بيزنس (الأرقام بس، من غير صور بطايق)
 export function exportCSV(list) {
+  must('customer.export');
   const rows = [['الاسم', 'الموبايل', 'عدد الحجوزات', 'آخر مناسبة', 'تاجات'], ...list.map((s) => [s.c.name, '+' + s.c.phone, s.count, s.last, (s.c.tags || []).join(' / ')])];
   const csv = '\ufeff' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');

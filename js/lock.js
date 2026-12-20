@@ -1,0 +1,206 @@
+// شاشة القفل: مين بتشتغل دلوقتي + الرقم السري، ونافذة "اكتبي رقمك تاني" لفتح الخزن.
+import { $, $$, esc, icon, modal, reduced, toast } from './ui.js';
+import { people, login, recover, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
+
+export const hue = (id) => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+export const initials = (name) => (String(name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟');
+export const avatar = (u, cls = '') => `<span class="ava ${cls}" style="--h:${hue(u.id)}">${esc(initials(u.name))}</span>`;
+const toLatin = (s) => String(s).replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
+
+// لوحة أرقام بنقط: بتستخدم في شاشة القفل وفي النوافذ
+function pinPad(root, { onFull }) {
+  let v = '';
+  const dots = $('.dots', root);
+  const paint = () => $$('.dots i', root).forEach((d, i) => d.classList.toggle('is-on', i < v.length));
+  const api = {
+    get value() { return v; },
+    clear() { v = ''; paint(); },
+    push(d) { if (api.busy || v.length >= PIN_LEN) return; v += d; paint(); if (v.length === PIN_LEN) onFull(v); },
+    back() { if (api.busy) return; v = v.slice(0, -1); paint(); },
+    busy: false,
+    wrong() { dots.classList.remove('is-wrong'); void dots.offsetWidth; dots.classList.add('is-wrong'); setTimeout(() => api.clear(), reduced() ? 0 : 380); },
+  };
+  root.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-k]'); if (!k) return;
+    if (k.dataset.k === 'back') api.back(); else api.push(k.dataset.k);
+  });
+  return api;
+}
+const padHTML = () => `
+  <div class="dots" aria-hidden="true">${'<i></i>'.repeat(PIN_LEN)}</div>
+  <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" data-k="${n}">${n}</button>`).join('')}<span></span><button type="button" data-k="0">0</button><button type="button" data-k="back" aria-label="امسحي رقم">${icon('erase')}</button></div>`;
+
+let open = null, closeCurrent = null;
+export const closeLock = () => closeCurrent?.();
+// بترجع لما حد يدخل
+export function showLock() {
+  if (open) return open;
+  const users = people().filter((u) => u.active !== false);
+  const el = document.createElement('div');
+  el.className = 'lock';
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'البرنامج مقفول');
+  el.innerHTML = `
+    <div class="lock__glow" aria-hidden="true"></div>
+    <div class="lock__in">
+      <img class="lock__logo" src="assets/icon-192.png" width="76" height="76" alt="">
+      <h1 class="lock__brand">Dress Code</h1>
+      <section class="lock__step" id="lk-who">
+        <p class="lock__p">مين بتشتغل دلوقتي؟</p>
+        <div class="lock__who">${users.map((u, i) => `<button type="button" class="lock__u" data-u="${u.id}" style="--i:${i}">${avatar(u, 'ava--lg')}<b>${esc(u.name)}</b><small>${u.role === 'owner' ? 'صاحبة المحل' : 'موظفة'}</small></button>`).join('')}</div>
+      </section>
+      <section class="lock__step" id="lk-pin" hidden>
+        <button type="button" class="lock__me" id="lk-back"><span id="lk-av"></span><span><b id="lk-name"></b><small>${users.length > 1 ? 'مش إنتي؟ دوسي هنا' : 'اكتبي رقمك السري'}</small></span></button>
+        <p class="lock__p">اكتبي رقمك السري</p>
+        ${padHTML()}
+        <p class="lock__msg" id="lk-msg" aria-live="assertive"></p>
+        <button type="button" class="lock__forgot" id="lk-forgot">نسيتي الرقم السري؟</button>
+      </section>
+    </div>`;
+  document.body.appendChild(el);
+  const app = $('#app'); app.inert = true; app.classList.add('is-locked');
+  document.documentElement.classList.add('locked');
+
+  let sel = null, timer = null;
+  const msg = (t, bad) => { const m = $('#lk-msg', el); m.textContent = t; m.classList.toggle('is-bad', !!bad); };
+  const pad = pinPad($('#lk-pin', el), { onFull: async (pin) => {
+    pad.busy = true; $('.dots', el).classList.add('is-busy'); msg('بتأكد…');
+    try {
+      await login(sel.id, pin);
+      $('.dots', el).classList.replace('is-busy', 'is-ok');
+      msg(`أهلاً يا ${sel.name.split(' ')[0]} 🤍`);
+      el.classList.add('is-open');
+      setTimeout(() => close(), reduced() ? 0 : 650);
+    } catch (err) {
+      $('.dots', el).classList.remove('is-busy');
+      pad.busy = false; pad.wrong(); msg(err.message, true);
+      if (err.wait) cooldown(err.wait);
+    }
+  } });
+  async function cooldown(ms) {
+    clearInterval(timer);
+    pad.busy = true; el.classList.add('is-wait');
+    const end = Date.now() + ms;
+    const tick = () => { const s = Math.ceil((end - Date.now()) / 1000); if (s <= 0) { clearInterval(timer); pad.busy = false; el.classList.remove('is-wait'); msg(''); return; } msg(`استني ${s} ثانية وجربي تاني`, true); };
+    tick(); timer = setInterval(tick, 500);
+  }
+  async function pick(u) {
+    sel = u; pad.clear(); msg('');
+    $('#lk-av', el).innerHTML = avatar(u, 'ava--md');
+    $('#lk-name', el).textContent = u.name;
+    $('#lk-who', el).hidden = true; $('#lk-pin', el).hidden = false;
+    const w = await waitFor(u.id); if (w) cooldown(w);
+  }
+  el.addEventListener('click', (e) => {
+    const u = e.target.closest('[data-u]'); if (u) { pick(users.find((x) => x.id === u.dataset.u)); return; }
+    if (e.target.closest('#lk-back') && users.length > 1) { clearInterval(timer); pad.busy = false; el.classList.remove('is-wait'); $('#lk-pin', el).hidden = true; $('#lk-who', el).hidden = false; return; }
+    if (e.target.closest('#lk-forgot')) forgot(sel);
+  });
+  const onKey = (e) => {
+    if (document.querySelector('#modal[open]')) return;
+    const k = toLatin(e.key);
+    if ($('#lk-pin', el).hidden) return;
+    if (/^\d$/.test(k)) { e.preventDefault(); pad.push(k); }
+    else if (e.key === 'Backspace') { e.preventDefault(); pad.back(); }
+    else if (e.key === 'Escape' && users.length > 1) $('#lk-back', el).click();
+  };
+  document.addEventListener('keydown', onKey);
+  if (users.length === 1) pick(users[0]);
+
+  let resolve;
+  const close = () => {
+    clearInterval(timer);
+    document.removeEventListener('keydown', onKey);
+    app.inert = false; app.classList.remove('is-locked');
+    document.documentElement.classList.remove('locked');
+    el.remove(); open = null; closeCurrent = null; resolve();
+  };
+  closeCurrent = close;
+  open = new Promise((r) => { resolve = r; });
+  return open;
+}
+
+// نسيت الرقم السري
+async function forgot(u) {
+  if (u?.role !== 'owner') {
+    await modal(`<h3 class="modal__t">${icon('info')} نسيتي الرقم السري؟</h3>
+      <p class="modal__p">صاحبة المحل تقدر تعملك رقم جديد من شاشة <b>الموظفين</b>. اطلبي منها، وبعدها ادخلي بالرقم الجديد.</p>
+      <div class="modal__acts"><button class="btn btn--gold" data-no>تمام</button></div>`, (box, done) => { $('[data-no]', box).onclick = () => done(); });
+    return;
+  }
+  await modal(`<h3 class="modal__t">${icon('alert')} دخول بكود الاسترجاع</h3>
+    <p class="modal__p">اكتبي الكود اللي البرنامج إداهولك أول مرة (16 حرف ورقم)، واختاري رقم سري جديد.</p>
+    <div class="stack" style="gap:12px">
+      <div class="f"><label for="rc">كود الاسترجاع</label><input class="in in--ltr in--code" id="rc" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      ${pinFields('rp', 'الرقم السري الجديد')}
+      <p class="hint bad" id="rm" style="margin:0;min-height:1.3em"></p>
+    </div>
+    <div class="modal__acts"><button class="btn btn--gold" data-ok>ادخلي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
+  (box, done) => {
+    $('#rc', box).focus();
+    $('[data-no]', box).onclick = () => done(false);
+    $('[data-ok]', box).onclick = async () => {
+      const p = readPins(box, 'rp'); if (p.error) { $('#rm', box).textContent = p.error; return; }
+      const b = $('[data-ok]', box); b.disabled = true; b.textContent = 'بتأكد…';
+      try { await recover($('#rc', box).value, p.pin); done(true); toast('دخلتي، والرقم السري اتغير'); closeCurrent?.(); }
+      catch (err) { $('#rm', box).textContent = err.message.replace('الرقم', 'الكود'); b.disabled = false; b.textContent = 'ادخلي'; }
+    };
+  });
+}
+// خانتين للرقم السري (الرقم وتأكيده)
+export const pinFields = (id, label = 'الرقم السري') => `
+  <div class="fgrid">
+    <div class="f"><label for="${id}1">${label} <span class="hint">${PIN_LEN} أرقام</span></label><input class="in in--ltr in--pin" id="${id}1" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="new-password"></div>
+    <div class="f"><label for="${id}2">اكتبيه تاني</label><input class="in in--ltr in--pin" id="${id}2" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="new-password"></div>
+  </div>`;
+export function readPins(box, id) {
+  const a = toLatin($(`#${id}1`, box).value.trim()), b = toLatin($(`#${id}2`, box).value.trim());
+  if (!new RegExp(`^\\d{${PIN_LEN}}$`).test(a)) return { error: `الرقم السري لازم يبقى ${PIN_LEN} أرقام` };
+  if (!validPin(a)) return { error: 'الرقم سهل أوي (زي 123456 أو 111111). اختاري رقم تاني' };
+  if (a !== b) return { error: 'الرقمين مش زي بعض' };
+  return { pin: a };
+}
+
+// "اكتبي رقمك تاني": بتفتح الخزن (صور البطايق ومفتاح GitHub) بعد ما الصفحة اتعملت من الأول
+export function askPin(why = 'عشان تفتحي الحاجات المتشفرة') {
+  const u = user();
+  return modal(`<div class="pinbox">
+      ${avatar(u, 'ava--md')}
+      <h3 class="modal__t" style="margin:8px 0 2px">اكتبي رقمك السري</h3>
+      <p class="modal__p" style="margin:0 0 6px">${esc(why)}</p>
+      ${padHTML()}
+      <p class="lock__msg" id="ap-msg" aria-live="assertive"></p>
+      <button class="btn btn--ghost btn--sm" data-no>لأ</button>
+    </div>`, (box, done) => {
+    box.classList.add('modal__in--pin');
+    const m = $('#ap-msg', box);
+    const pad = pinPad(box, { onFull: async (pin) => {
+      pad.busy = true; m.textContent = 'بتأكد…'; m.classList.remove('is-bad');
+      try { await unlock(pin); $('.dots', box).classList.add('is-ok'); setTimeout(() => done(true), reduced() ? 0 : 300); }
+      catch (err) { pad.busy = false; pad.wrong(); m.textContent = err.message; m.classList.add('is-bad'); }
+    } });
+    const onKey = (e) => { const k = toLatin(e.key); if (/^\d$/.test(k)) { e.preventDefault(); pad.push(k); } else if (e.key === 'Backspace') pad.back(); };
+    box.addEventListener('keydown', onKey);
+    box.tabIndex = -1; setTimeout(() => box.focus(), 50);
+    $('[data-no]', box).onclick = () => done(false);
+  });
+}
+
+export async function changePinModal() {
+  return modal(`<h3 class="modal__t">${icon('lock')} غيّري رقمك السري</h3>
+    <div class="stack" style="gap:12px">
+      <div class="f"><label for="op">الرقم الحالي</label><input class="in in--ltr in--pin" id="op" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="current-password"></div>
+      ${pinFields('np', 'الرقم الجديد')}
+      <p class="hint bad" id="pm" style="margin:0;min-height:1.3em"></p>
+    </div>
+    <div class="modal__acts"><button class="btn btn--gold" data-ok>غيّري</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
+  (box, done) => {
+    $('#op', box).focus();
+    $('[data-no]', box).onclick = () => done(false);
+    $('[data-ok]', box).onclick = async () => {
+      const p = readPins(box, 'np'); if (p.error) { $('#pm', box).textContent = p.error; return; }
+      const b = $('[data-ok]', box); b.disabled = true; b.textContent = 'بغيّر…';
+      try { await changeMyPin(toLatin($('#op', box).value.trim()), p.pin); toast('الرقم السري اتغير'); done(true); }
+      catch (err) { $('#pm', box).textContent = err.message.replace('الرقم غلط', 'الرقم الحالي غلط'); b.disabled = false; b.textContent = 'غيّري'; }
+    };
+  });
+}

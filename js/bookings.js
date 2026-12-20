@@ -9,6 +9,7 @@
 //   refund       فلوس رجّعناها عند إلغاء الحجز
 import { db, uid } from './db.js';
 import { log, normalizePhone, settings, site, money } from './store.js';
+import { user, must } from './auth.js';
 import { today, addDays, overlaps, diffDays, fmt, rel } from './dates.js';
 
 export const BSTATUS = {
@@ -58,7 +59,7 @@ export function summary(b, pays) {
 export async function addPayment(b, kind, amount, method, note = '') {
   amount = Number(amount) || 0;
   if (amount <= 0) return null;
-  const p = { id: uid(), bookingId: b.id, customerId: b.customerId, kind, amount, method: method || 'كاش', note, at: Date.now(), by: (await db.meta('user', {}))?.name || 'الأدمن' };
+  const p = { id: uid(), bookingId: b.id, customerId: b.customerId, kind, amount, method: method || 'كاش', note, at: Date.now(), by: user()?.name || 'الأدمن', byId: user()?.id || null };
   await db.put('payments', p);
   await log('payment', b.id, `${PAY[kind]} ${money(amount)} · حجز ${b.no}`);
   return p;
@@ -118,6 +119,7 @@ async function setDressStatus(dressId, status) {
 
 // التسليم: العميلة بتاخد الفستان
 export async function deliver(b, { rent = 0, insurance = 0, method }) {
+  must('booking.handover');
   await addPayment(b, b.kind === 'sale' ? 'sale' : 'rent', rent, method);
   if (b.kind !== 'sale') await addPayment(b, 'ins_in', insurance, method);
   b.status = b.kind === 'sale' ? 'sold' : 'out';
@@ -129,6 +131,7 @@ export async function deliver(b, { rent = 0, insurance = 0, method }) {
 
 // الاستلام: الفستان رجع. الفحص بيحدد الخصم، والخصم بيتاخد من التأمين الأول، والباقي بيبقى مديونية
 export async function receive(b, { result, deduction = 0, note = '', dressStatus, refund = true, method }) {
+  must('booking.handover');
   const pays = await paymentsOf(b.id);
   const s0 = summary(b, pays);
   // الخصم = تمن التصليح + غرامة التأخير (لو في)
@@ -148,6 +151,7 @@ export async function receive(b, { result, deduction = 0, note = '', dressStatus
 }
 
 export async function cancel(b, { refund = 0, method, reason = '' }) {
+  must('booking.cancel');
   await addPayment(b, 'refund', refund, method, reason);
   b.status = 'cancelled'; b.cancelReason = reason; b.cancelledAt = Date.now();
   await saveBooking(b);

@@ -1,0 +1,460 @@
+// الموظفين والصلاحيات: كل واحدة ليها اسم ورقم سري، وصاحبة المحل بتحدد كل واحدة تشوف وتعمل إيه.
+//
+// التشفير (WebCrypto جوه المتصفح، من غير أي سيرفر):
+// - الرقم السري عمره ما بيتحفظ. بيطلع منه مفتاح (PBKDF2) بيفتح "المفتاح الخاص" بتاع الموظفة.
+// - كل موظفة ليها زوج مفاتيح RSA: العام مكشوف، والخاص مقفول برقمها السري.
+// - في خزنتين: صور البطايق (id) ومفتاح GitHub (gh). كل خزنة ليها مفتاح AES،
+//   ونسخة منه مقفولة بالمفتاح العام لكل موظفة معاها الصلاحية بس.
+// - كل صورة بطاقة بمفتاح لوحدها، مقفول بالمفتاح العام للبطايق: اللي معاها "تصوّر البطاقة" تقدر تحفظ،
+//   بس اللي معاها "تفتح صور البطايق" بس هي اللي تقدر تشوف.
+// - لما صلاحية تتشال من حد أو حساب يتمسح، مفاتيح الخزنة بتتغير كلها، فاللي اتشالت منه ميقدرش يفتحها تاني.
+//
+// باقي البيانات (الحجوزات والفلوس…) الصلاحيات بتمنعها من الشاشات والزراير.
+// الحماية الكاملة ليها هتبقى على السيرفر لما نعمل المزامنة.
+import { db, uid } from './db.js';
+
+export const PERMS = [
+  { g: 'الفساتين', icon: 'dress', items: [
+    ['dress.edit', 'تضيف وتعدّل فساتين وصورها'],
+    ['dress.status', 'تغيّر حالة الفستان', 'تنظيف، تعديل، تالف، متاح'],
+    ['dress.delete', 'تمسح فساتين'],
+    ['dress.cost', 'تشوف تمن الشرا وقيمة المخزن'],
+  ] },
+  { g: 'الحجوزات', icon: 'calendar', items: [
+    ['booking.create', 'تعمل حجز جديد'],
+    ['booking.edit', 'تعدّل حجز', 'المواعيد والفستان والسعر'],
+    ['booking.handover', 'تسلّم الفستان وتستلمه وتفحصه'],
+    ['booking.pay', 'تسجّل دفعات'],
+    ['booking.cancel', 'تلغي حجز وترد فلوس'],
+  ] },
+  { g: 'العملاء', icon: 'users', items: [
+    ['customer.view', 'تشوف قايمة العملاء'],
+    ['customer.edit', 'تضيف وتعدّل بيانات العملاء'],
+    ['customer.delete', 'تمسح عميلة'],
+    ['customer.export', 'تنزّل القايمة إكسيل'],
+    ['customer.campaign', 'تبعت حملات واتساب'],
+  ] },
+  { g: 'صور البطاقة', icon: 'eyeOff', items: [
+    ['id.add', 'تصوّر البطاقة', 'بتتحفظ متشفرة، ومتقدرش تفتحها بعد كده'],
+    ['id.view', 'تفتح صور البطايق', 'كل مرة بتتفتح بتتسجل باسمها'],
+  ] },
+  { g: 'الفلوس', icon: 'cash', items: [
+    ['money.view', 'تشوف شاشة الفلوس والدخل والصافي'],
+    ['money.expense', 'تسجّل مصروف'],
+    ['money.withdraw', 'تسحب وتودع'],
+    ['money.count', 'تعدّ الدرج'],
+  ] },
+  { g: 'الموقع والإعدادات', icon: 'globe', items: [
+    ['site.edit', 'تعدّل الموقع وتنشره'],
+    ['settings', 'تغيّر الإعدادات', 'الأنواع والمقاسات ورسايل الواتساب'],
+  ] },
+];
+export const ALL = PERMS.flatMap((g) => g.items.map((i) => i[0]));
+export const permLabel = (p) => PERMS.flatMap((g) => g.items).find((i) => i[0] === p)?.[1] || p;
+
+export const PRESETS = [
+  { id: 'front', label: 'استقبال', hint: 'حجوزات، تسليم واستلام، دفعات، عملاء', perms: ['dress.status', 'booking.create', 'booking.handover', 'booking.pay', 'customer.view', 'customer.edit', 'id.add', 'money.count'] },
+  { id: 'manager', label: 'مديرة', hint: 'كل حاجة ما عدا تمن الشرا والموظفين', perms: ALL.filter((p) => p !== 'dress.cost') },
+  { id: 'stock', label: 'مخزن', hint: 'الفساتين وصورها وحالتها', perms: ['dress.edit', 'dress.status'] },
+];
+export function presetOf(perms) {
+  const k = [...perms].sort().join();
+  return PRESETS.find((p) => [...p.perms].sort().join() === k) || null;
+}
+
+// كل خزنة بتتفتح بأنهي صلاحية
+const SCOPES = { id: 'id.view', gh: 'site.edit' };
+export const PIN_LEN = 6;
+const MAX_TRIES = 5;
+
+const subtle = crypto.subtle;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const ITER = 300000;
+const RSA = { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
+const OAEP = { name: 'RSA-OAEP' };
+const OAEP_KEY = { name: 'RSA-OAEP', hash: 'SHA-256' };
+const AES = { name: 'AES-GCM', length: 256 };
+const AES_USE = ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey'];
+const b64 = (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+const aesKey = () => subtle.generateKey(AES, true, AES_USE);
+
+async function passKey(secret, salt, iter) {
+  const base = await subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
+  return subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, AES, false, ['wrapKey', 'unwrapKey']);
+}
+// المفتاح الخاص بيتقفل بالرقم السري (أو بكود الاسترجاع)
+async function lockPriv(priv, secret) {
+  const salt = rand(16), iv = rand(12);
+  const data = await subtle.wrapKey('pkcs8', priv, await passKey(secret, salt, ITER), { name: 'AES-GCM', iv });
+  return { salt: b64(salt), iv: b64(iv), iter: ITER, data: b64(data) };
+}
+async function openPriv(box, secret) {
+  const k = await passKey(secret, unb64(box.salt), box.iter);
+  return subtle.unwrapKey('pkcs8', unb64(box.data), k, { name: 'AES-GCM', iv: unb64(box.iv) }, OAEP_KEY, true, ['decrypt', 'unwrapKey']);
+}
+const pubOf = (u) => subtle.importKey('spki', unb64(u.pub), OAEP_KEY, false, ['encrypt', 'wrapKey']);
+const grant = async (u, S) => b64(await subtle.wrapKey('raw', S, await pubOf(u), OAEP));
+async function seal(S, bytes) { const iv = rand(12); return { iv: b64(iv), data: b64(await subtle.encrypt({ name: 'AES-GCM', iv }, S, bytes)) }; }
+const unseal = (S, box) => subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, S, unb64(box.data));
+
+async function newUser({ name, role, perms }, pin) {
+  const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
+  const u = {
+    id: uid(), name: name.trim(), role, perms: role === 'owner' ? [] : [...new Set(perms)].filter((p) => ALL.includes(p)),
+    active: true, createdAt: Date.now(), lastAt: null,
+    pub: b64(await subtle.exportKey('spki', pair.publicKey)), box: await lockPriv(pair.privateKey, pin), keys: {},
+  };
+  return { u, priv: pair.privateKey };
+}
+
+// كود الاسترجاع: 16 حرف من غير الحروف اللي بتتلخبط (O و0 و I و1)
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function recoveryCode() {
+  const r = rand(16);
+  return [...r].map((x) => ABC[x % ABC.length]).join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// ---------- الحالة ----------
+let staff = null;          // meta 'staff': { users, autoLock }
+let me = null;             // الموظفة اللي داخلة
+let myPriv = null;         // المفتاح الخاص بتاعها (في الذاكرة بس)
+const scope = {};          // مفاتيح الخزن المفتوحة
+let idPriv = null, idPub = null;
+const subs = new Set();
+const fire = () => subs.forEach((f) => f(me));
+export const onAuth = (fn) => { subs.add(fn); return () => subs.delete(fn); };
+
+export const enabled = () => !!staff?.users?.length;
+export const user = () => me;
+export const people = () => staff?.users || [];
+export const autoLock = () => staff?.autoLock ?? 10;
+export const isOwner = () => !enabled() || me?.role === 'owner';
+export function can(p) {
+  if (!enabled()) return true;
+  if (!me) return false;
+  if (me.role === 'owner') return true;
+  return me.perms.includes(p);
+}
+export function must(p) { if (!can(p)) throw new Error('مش مسموح ليكي تعملي ده. اطلبي الصلاحية من صاحبة المحل.'); }
+// الخزن مفتوحة؟ (بتتقفل لما الصفحة تتعمل من الأول، والموظفة بتكتب رقمها تاني)
+export const vaultOpen = () => !!myPriv;
+export const canOpenIds = () => !!idPriv;
+const scopesOf = (u) => (u.active === false ? [] : Object.keys(SCOPES).filter((sc) => u.role === 'owner' || u.perms.includes(SCOPES[sc])));
+export const needsVault = (p) => Object.values(SCOPES).includes(p);
+
+async function saveStaff() { await db.setMeta('staff', staff); }
+async function audit(ref, text) {
+  await db.put('log', { id: uid(), at: Date.now(), kind: 'staff', ref, text, by: me?.name || 'البرنامج', byId: me?.id || null });
+}
+
+// ---------- الجلسة ----------
+// الجلسة بتفضل لحد ما التاب يتقفل أو البرنامج يتقفل لوحده من قلة الاستخدام
+const SK = 'dc.session';
+let lastAct = Date.now(), lastSaved = 0;
+function remember() { lastSaved = Date.now(); sessionStorage.setItem(SK, JSON.stringify({ id: me.id, at: lastSaved })); }
+
+export async function initAuth() {
+  staff = await db.meta('staff', null);
+  if (!enabled()) return;
+  try {
+    const s = JSON.parse(sessionStorage.getItem(SK) || 'null');
+    const u = s && people().find((x) => x.id === s.id && x.active !== false);
+    const lim = autoLock() * 60000;
+    if (u && (!lim || Date.now() - s.at < lim)) { me = u; lastAct = Date.now(); remember(); }
+  } catch { /* جلسة بايظة: هيطلب الرقم السري */ }
+}
+
+export function touch() {
+  if (!me) return;
+  lastAct = Date.now();
+  if (lastAct - lastSaved > 15000) remember();
+}
+export function startIdle() {
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => addEventListener(ev, touch, { passive: true, capture: true }));
+  const check = () => { const lim = autoLock() * 60000; if (me && lim && Date.now() - lastAct > lim) lock(); };
+  setInterval(check, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+}
+
+export function lock() {
+  if (!me) return;
+  me = null; myPriv = null; idPriv = null;
+  for (const k of Object.keys(scope)) delete scope[k];
+  sessionStorage.removeItem(SK);
+  fire();
+}
+
+// ---------- المحاولات الغلط ----------
+// بعد 5 محاولات غلط البرنامج بيستنى 30 ثانية، وبعدها المدة بتتضاعف لحد ربع ساعة
+export async function waitFor(id) {
+  const f = (await db.meta('pinFails', {}))[id];
+  return f?.until > Date.now() ? f.until - Date.now() : 0;
+}
+async function failed(id) {
+  const all = await db.meta('pinFails', {});
+  const f = all[id] || { n: 0 };
+  f.n++;
+  if (f.n >= MAX_TRIES) f.until = Date.now() + Math.min(15 * 60000, 30000 * 2 ** (f.n - MAX_TRIES));
+  all[id] = f;
+  await db.setMeta('pinFails', all);
+  return f;
+}
+async function clearFails(id) { const all = await db.meta('pinFails', {}); if (all[id]) { delete all[id]; await db.setMeta('pinFails', all); } }
+
+class PinError extends Error {}
+async function checkPin(u, pin, box = u.box, key = u.id) {
+  const w = await waitFor(key);
+  if (w) throw Object.assign(new PinError(`استني ${Math.ceil(w / 1000)} ثانية وجربي تاني`), { wait: w });
+  try {
+    const priv = await openPriv(box, pin);
+    await clearFails(key);
+    return priv;
+  } catch {
+    const f = await failed(key);
+    const left = MAX_TRIES - f.n;
+    throw Object.assign(new PinError(f.until ? `غلط ${f.n} مرات. البرنامج هيستنى شوية قبل ما تجربي تاني` : left === 1 ? 'الرقم غلط. فاضل محاولة واحدة' : `الرقم غلط. فاضل ${left} محاولات`), { wrong: true, wait: f.until ? f.until - Date.now() : 0 });
+  }
+}
+
+async function openVault(priv) {
+  myPriv = priv; idPriv = null; idPub = null;
+  for (const k of Object.keys(scope)) delete scope[k];
+  for (const [sc, w] of Object.entries(me.keys || {})) {
+    try { scope[sc] = await subtle.unwrapKey('raw', unb64(w), priv, OAEP, AES, true, AES_USE); } catch { /* مفتاح قديم بعد تغيير */ }
+  }
+  if (scope.id) {
+    const v = await db.meta('vault');
+    idPriv = await subtle.unwrapKey('pkcs8', unb64(v.idPriv.data), scope.id, { name: 'AES-GCM', iv: unb64(v.idPriv.iv) }, OAEP_KEY, true, ['decrypt', 'unwrapKey']);
+  }
+}
+
+export async function login(id, pin) {
+  const u = people().find((x) => x.id === id && x.active !== false);
+  if (!u) throw new Error('الحساب ده مش موجود أو موقوف');
+  const priv = await checkPin(u, pin);
+  me = u;
+  await openVault(priv);
+  u.lastAt = Date.now();
+  await saveStaff();
+  remember(); lastAct = Date.now();
+  await audit(u.id, `دخول: ${u.name}`);
+  await sealLeftovers();
+  fire();
+}
+
+// بعد ما الصفحة تتعمل من الأول: نفس الموظفة بتكتب رقمها تاني عشان تفتح الخزن
+export async function unlock(pin) {
+  if (!me) throw new Error('مفيش حد داخل');
+  await openVault(await checkPin(me, pin));
+}
+
+// ---------- صاحبة المحل: أول مرة ----------
+export async function setupOwner(name, pin) {
+  if (enabled()) throw new Error('الحماية متفعّلة قبل كده');
+  const { u, priv } = await newUser({ name, role: 'owner' }, pin);
+  const S = { id: await aesKey(), gh: await aesKey() };
+  const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
+  const iv = rand(12);
+  await db.setMeta('vault', {
+    idPub: b64(await subtle.exportKey('spki', pair.publicKey)),
+    idPriv: { iv: b64(iv), data: b64(await subtle.wrapKey('pkcs8', pair.privateKey, S.id, { name: 'AES-GCM', iv })) },
+    gh: null,
+  });
+  u.keys = { id: await grant(u, S.id), gh: await grant(u, S.gh) };
+  const code = recoveryCode();
+  u.rec = await lockPriv(priv, normCode(code));
+  staff = { users: [u], autoLock: 10 };
+  await saveStaff();
+  me = u; await openVault(priv); remember();
+  // اللي كان محفوظ من غير تشفير بيتشفر دلوقتي
+  await sealLeftovers();
+  const gh = await db.meta('github', null);
+  if (gh?.token) await saveGithub(gh);
+  await audit(u.id, 'تفعيل الرقم السري والصلاحيات');
+  fire();
+  return code;
+}
+
+// نسيت الرقم السري: كود الاسترجاع بيفتح المفتاح الخاص، ونعمل رقم جديد
+export async function recover(code, newPin) {
+  const o = people().find((x) => x.role === 'owner');
+  if (!o?.rec) throw new Error('مفيش كود استرجاع');
+  const priv = await checkPin(o, normCode(code), o.rec, 'recovery');
+  o.box = await lockPriv(priv, newPin);
+  me = o; await openVault(priv);
+  o.lastAt = Date.now();
+  await saveStaff(); remember();
+  await audit(o.id, 'دخول بكود الاسترجاع وتغيير الرقم السري');
+  fire();
+}
+export async function newRecoveryCode() {
+  needOwner();
+  const code = recoveryCode();
+  me.rec = await lockPriv(myPriv, normCode(code));
+  await saveStaff();
+  await audit(me.id, 'كود استرجاع جديد (القديم مبقاش شغال)');
+  return code;
+}
+export async function changeMyPin(oldPin, newPin) {
+  const priv = await checkPin(me, oldPin);
+  me.box = await lockPriv(priv, newPin);
+  await saveStaff();
+  await audit(me.id, `غيّرت رقمها السري: ${me.name}`);
+}
+
+// ---------- إدارة الموظفين (صاحبة المحل بس) ----------
+function needOwner() {
+  if (!me || me.role !== 'owner') throw new Error('دي لصاحبة المحل بس');
+  if (!myPriv) throw new Error('اكتبي رقمك السري الأول');
+}
+export const validPin = (p) => new RegExp(`^\\d{${PIN_LEN}}$`).test(p) && !/^(\d)\1+$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p);
+
+export async function addStaff({ name, perms, pin }) {
+  needOwner();
+  if (!name?.trim()) throw new Error('اكتبي الاسم');
+  if (people().some((x) => x.name === name.trim())) throw new Error('في حد بنفس الاسم');
+  const { u } = await newUser({ name, role: 'staff', perms }, pin);
+  for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
+  staff.users.push(u);
+  await saveStaff();
+  await audit(u.id, `حساب جديد: ${u.name}`);
+  return u;
+}
+
+export async function updateStaff(id, { name, perms, active }) {
+  needOwner();
+  const u = people().find((x) => x.id === id);
+  if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
+  const before = scopesOf(u), oldPerms = [...u.perms], wasActive = u.active !== false;
+  if (name != null) {
+    if (!name.trim()) throw new Error('اكتبي الاسم');
+    if (people().some((x) => x.id !== id && x.name === name.trim())) throw new Error('في حد بنفس الاسم');
+    u.name = name.trim();
+  }
+  if (perms) u.perms = [...new Set(perms)].filter((p) => ALL.includes(p));
+  if (active != null) u.active = !!active;
+  const after = scopesOf(u);
+  for (const sc of after) if (!before.includes(sc)) u.keys[sc] = await grant(u, scope[sc]);
+  for (const sc of before) if (!after.includes(sc)) { delete u.keys[sc]; await rotate(sc); }
+  await saveStaff();
+  const added = u.perms.filter((p) => !oldPerms.includes(p)), removed = oldPerms.filter((p) => !u.perms.includes(p));
+  const bits = [];
+  if (added.length) bits.push(`زودت: ${added.map(permLabel).join('، ')}`);
+  if (removed.length) bits.push(`شالت: ${removed.map(permLabel).join('، ')}`);
+  if (wasActive !== (u.active !== false)) bits.push(u.active === false ? 'وقفت الحساب' : 'رجّعت الحساب');
+  if (bits.length) await audit(u.id, `صلاحيات ${u.name}: ${bits.join(' · ')}`);
+  return u;
+}
+
+export async function resetPin(id, pin) {
+  needOwner();
+  const u = people().find((x) => x.id === id);
+  if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
+  const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
+  u.pub = b64(await subtle.exportKey('spki', pair.publicKey));
+  u.box = await lockPriv(pair.privateKey, pin);
+  u.keys = {};
+  for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
+  await clearFails(u.id);
+  await saveStaff();
+  await audit(u.id, `رقم سري جديد لـ ${u.name}`);
+}
+
+export async function removeStaff(id) {
+  needOwner();
+  const u = people().find((x) => x.id === id);
+  if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
+  const had = scopesOf(u);
+  staff.users = staff.users.filter((x) => x.id !== id);
+  for (const sc of had) await rotate(sc);
+  await saveStaff();
+  await audit(id, `مسح حساب ${u.name}`);
+}
+
+export async function setAutoLock(min) {
+  needOwner();
+  staff.autoLock = Math.max(0, Math.min(240, Number(min) || 0));
+  await saveStaff();
+}
+
+// تغيير مفاتيح خزنة: مفتاح جديد، والبيانات بتتقفل بيه، ونسخة لكل حد لسه معاه الصلاحية
+async function rotate(sc) {
+  const S = await aesKey();
+  const v = await db.meta('vault');
+  if (sc === 'id') {
+    const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
+    for (const card of await db.all('idcards')) {
+      if (!card.ek) continue;
+      const k = await subtle.unwrapKey('raw', unb64(card.ek), idPriv, OAEP, AES, true, ['encrypt', 'decrypt']);
+      card.ek = b64(await subtle.wrapKey('raw', k, pair.publicKey, OAEP));
+      await db.put('idcards', card);
+    }
+    const iv = rand(12);
+    v.idPub = b64(await subtle.exportKey('spki', pair.publicKey));
+    v.idPriv = { iv: b64(iv), data: b64(await subtle.wrapKey('pkcs8', pair.privateKey, S, { name: 'AES-GCM', iv })) };
+    idPriv = pair.privateKey; idPub = null;
+  } else if (sc === 'gh') {
+    const token = v.gh && scope.gh ? dec.decode(await unseal(scope.gh, v.gh)) : '';
+    v.gh = token ? await seal(S, enc.encode(token)) : null;
+  }
+  await db.setMeta('vault', v);
+  scope[sc] = S;
+  for (const u of people()) {
+    if (scopesOf(u).includes(sc)) u.keys = { ...u.keys, [sc]: await grant(u, S) };
+    else if (u.keys) delete u.keys[sc];
+  }
+}
+
+// ---------- صور البطاقة ----------
+async function idPubKey() {
+  if (!idPub) { const v = await db.meta('vault'); idPub = await subtle.importKey('spki', unb64(v.idPub), OAEP_KEY, false, ['wrapKey']); }
+  return idPub;
+}
+// قبل التفعيل الصورة بتتحفظ زي ما هي، وبعده بتتشفر
+export async function sealImage(blob) {
+  if (!enabled()) return { blob };
+  const k = await subtle.generateKey(AES, true, ['encrypt', 'decrypt']);
+  const iv = rand(12);
+  const data = await subtle.encrypt({ name: 'AES-GCM', iv }, k, await blob.arrayBuffer());
+  return { ek: b64(await subtle.wrapKey('raw', k, await idPubKey(), OAEP)), iv: b64(iv), data, type: blob.type || 'image/jpeg' };
+}
+export async function openImage(card) {
+  if (card.blob) return card.blob;
+  if (!idPriv) throw new Error('locked');
+  const k = await subtle.unwrapKey('raw', unb64(card.ek), idPriv, OAEP, AES, false, ['decrypt']);
+  return new Blob([await subtle.decrypt({ name: 'AES-GCM', iv: unb64(card.iv) }, k, card.data)], { type: card.type || 'image/jpeg' });
+}
+// أي صورة اتحفظت من غير تشفير (قبل التفعيل) بتتشفر
+async function sealLeftovers() {
+  if (!enabled()) return;
+  for (const c of await db.all('idcards')) {
+    if (!c.blob) continue;
+    const { blob, ...rest } = c;
+    await db.put('idcards', { ...rest, ...(await sealImage(blob)) });
+  }
+}
+
+// ---------- مفتاح GitHub ----------
+const GH0 = { owner: 'Dresscode00-sev', repo: 'dresscode', branch: 'main', token: '' };
+export async function getGithub() {
+  const gh = { ...GH0, ...(await db.meta('github', {})) };
+  if (!enabled()) return gh;
+  const v = await db.meta('vault');
+  gh.token = '';
+  gh.hasToken = !!v?.gh;
+  gh.locked = !!v?.gh && !scope.gh;
+  if (v?.gh && scope.gh) gh.token = dec.decode(await unseal(scope.gh, v.gh));
+  return gh;
+}
+export async function saveGithub(gh) {
+  const { token = '', locked, hasToken, ...rest } = gh;
+  if (!enabled()) { await db.setMeta('github', { ...rest, token }); return; }
+  if (!scope.gh) throw new Error('اكتبي رقمك السري الأول عشان تفتحي مفتاح GitHub');
+  const v = await db.meta('vault');
+  v.gh = token ? await seal(scope.gh, enc.encode(token)) : null;
+  await db.setMeta('vault', v);
+  await db.setMeta('github', { ...rest, token: '' });
+}

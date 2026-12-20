@@ -1,60 +1,117 @@
-// قلب البرنامج: القايمة، التنقل بين الشاشات، والتحديث التلقائي.
-import { $, icon, ripple, reduced } from './ui.js';
+// قلب البرنامج: القايمة، التنقل بين الشاشات، القفل والصلاحيات، والتحديث التلقائي.
+import { $, esc, icon, ripple, reduced, modal } from './ui.js';
 import { boot } from './store.js';
-import { onChange } from './db.js';
+import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js';
+import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
+// perm: الصلاحية اللي لازم تبقى معاها عشان تشوف الشاشة. staff = صاحبة المحل بس
 const NAV = [
   { id: '', label: 'الرئيسية', icon: 'home', tab: true },
   { id: 'dresses', label: 'الفساتين', icon: 'dress', tab: true },
   { id: 'bookings', label: 'الحجوزات', icon: 'calendar', tab: true },
-  { id: 'customers', label: 'العملاء', icon: 'users', tab: true },
+  { id: 'customers', label: 'العملاء', icon: 'users', tab: true, perm: 'customer.view' },
   // على الموبايل دول تحت زرار "المزيد"
-  { id: 'money', label: 'الفلوس', icon: 'cash' },
-  { id: 'site', label: 'الموقع', icon: 'globe' },
-  { id: 'settings', label: 'الإعدادات', icon: 'gear' },
+  { id: 'money', label: 'الفلوس', icon: 'cash', perm: 'money.view' },
+  { id: 'site', label: 'الموقع', icon: 'globe', perm: 'site.edit' },
+  { id: 'staff', label: 'الموظفين', icon: 'shield', perm: 'staff' },
+  { id: 'settings', label: 'الإعدادات', icon: 'gear', perm: 'settings' },
 ];
 
 const ROUTES = [
   [/^$/, () => import('./views/home.js')],
   [/^dresses$/, () => import('./views/dresses.js')],
-  [/^dress\/(new|[\w-]+)$/, () => import('./views/dress.js')],
-  [/^site$/, () => import('./views/site.js')],
-  [/^settings$/, () => import('./views/settings.js')],
+  [/^dress\/(new)$/, () => import('./views/dress.js'), 'dress.edit'],
+  [/^dress\/([\w-]+)$/, () => import('./views/dress.js')],
+  [/^site$/, () => import('./views/site.js'), 'site.edit'],
+  [/^settings$/, () => import('./views/settings.js'), 'settings'],
   [/^bookings$/, () => import('./views/bookings.js')],
-  [/^booking\/(new|[\w-]+)$/, () => import('./views/booking.js')],
-  [/^customers$/, () => import('./views/customers.js')],
-  [/^customer\/([\w-]+)$/, () => import('./views/customer.js')],
-  [/^money$/, () => import('./views/money.js')],
+  [/^booking\/(new)$/, () => import('./views/booking.js'), 'booking.create'],
+  [/^booking\/([\w-]+)$/, () => import('./views/booking.js')],
+  [/^customers$/, () => import('./views/customers.js'), 'customer.view'],
+  [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
+  [/^money$/, () => import('./views/money.js'), 'money.view'],
+  [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
 ];
 
-const link = (cls, n) => `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.soon && cls === 'navi' ? '<em>قريب</em>' : ''}</a>`;
+const allowed = (n) => !n.perm || can(n.perm);
+const link = (cls, n) => `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span></a>`;
 function navHTML(cls) {
-  if (cls === 'navi') return NAV.map((n) => link(cls, n)).join('');
-  const more = NAV.filter((n) => !n.tab);
-  return NAV.filter((n) => n.tab).map((n) => link(cls, n)).join('') +
-    `<button type="button" class="tab tab--more" id="more" aria-expanded="false" aria-controls="more-sheet" data-more="${more.map((n) => n.id).join(' ')}">${icon('grid')}<span>المزيد</span></button>
-    <div class="more" id="more-sheet" hidden>${more.map((n) => link('more__a', n)).join('')}</div>`;
+  const list = NAV.filter(allowed);
+  if (cls === 'navi') return list.map((n) => link(cls, n)).join('');
+  const tabs = list.filter((n) => n.tab), more = list.filter((n) => !n.tab);
+  // لو مفيش غير شاشة واحدة زيادة بتبقى زرار لوحدها بدل "المزيد"
+  if (more.length === 1) { tabs.push(more[0]); more.length = 0; }
+  $('#tabbar').style.gridTemplateColumns = `repeat(${tabs.length + (more.length ? 1 : 0)},1fr)`;
+  return tabs.map((n) => link(cls, n)).join('') + (more.length ? `<button type="button" class="tab tab--more" id="more" aria-expanded="false" aria-controls="more-sheet" data-more="${more.map((n) => n.id).join(' ')}">${icon('grid')}<span>المزيد</span></button>
+    <div class="more" id="more-sheet" hidden>${more.map((n) => link('more__a', n)).join('')}</div>` : '');
 }
 
-// زرار المزيد على الموبايل: الفلوس والموقع والإعدادات
+// زرار المزيد على الموبايل
+let moreOff = null;
 function wireMore() {
+  moreOff?.();
   const btn = $('#more'), sheet = $('#more-sheet');
+  if (!btn) { moreOff = null; return; }
   const close = () => { if (sheet.hidden) return; sheet.classList.add('is-out'); btn.setAttribute('aria-expanded', 'false'); setTimeout(() => { sheet.hidden = true; sheet.classList.remove('is-out'); }, reduced() ? 0 : 180); };
   btn.addEventListener('click', () => { if (sheet.hidden) { sheet.hidden = false; btn.setAttribute('aria-expanded', 'true'); sheet.querySelector('a')?.focus(); } else close(); });
   sheet.addEventListener('click', (e) => { if (e.target.closest('a')) close(); });
-  document.addEventListener('pointerdown', (e) => { if (!sheet.hidden && !e.target.closest('#more, #more-sheet')) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  const down = (e) => { if (!sheet.hidden && !e.target.closest('#more, #more-sheet')) close(); };
+  const key = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('pointerdown', down); document.addEventListener('keydown', key);
+  moreOff = () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key); };
+}
+
+function buildNav() {
+  $('#side-nav').innerHTML = navHTML('navi');
+  $('#tabbar').innerHTML = navHTML('tab');
+  wireMore();
+  const u = user();
+  for (const id of ['#me', '#me-top']) {
+    const b = $(id);
+    b.hidden = !enabled() || !u;
+    if (u) b.innerHTML = id === '#me'
+      ? `${avatar(u, 'ava--sm')}<span><b>${esc(u.name)}</b><small>${u.role === 'owner' ? 'صاحبة المحل' : 'موظفة'} · دوسي عشان تقفلي</small></span>${icon('lock')}`
+      : avatar(u, 'ava--sm');
+  }
+}
+
+// قايمة الحساب: قفل، تغيير الرقم السري
+function meMenu() {
+  const u = user(); if (!u) return;
+  modal(`<div class="memenu">
+      ${avatar(u, 'ava--lg')}
+      <h3 class="modal__t" style="margin:10px 0 0">${esc(u.name)}</h3>
+      <p class="modal__p" style="margin:2px 0 16px">${u.role === 'owner' ? 'صاحبة المحل · كل الصلاحيات' : `موظفة · ${u.perms.length} صلاحية`}</p>
+      <button class="btn btn--gold" data-a="lock">${icon('lock')}قفّلي البرنامج</button>
+      <button class="btn btn--ghost" data-a="pin">${icon('key')}غيّري رقمك السري</button>
+      ${u.role === 'owner' ? `<a class="btn btn--ghost" href="#/staff" data-a="staff">${icon('shield')}الموظفين والصلاحيات</a>` : ''}
+      <button class="btn btn--ghost btn--sm" data-a="x">اقفلي</button>
+    </div>`, (box, done) => {
+    box.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+      done();
+      if (a === 'lock') setTimeout(lock, 200);
+      if (a === 'pin') setTimeout(changePinModal, 220);
+    });
+  });
+}
+
+function deny(view, mod) {
+  view.innerHTML = `<div class="empty deny st">${icon('lock')}<h2>الشاشة دي مش ليكي</h2><p>محتاجة صلاحية من صاحبة المحل عشان تفتحيها.</p><a class="btn btn--dark" href="#/">${icon('home')}الرئيسية</a></div>`;
+  return mod;
 }
 
 let cleanup = null, token = 0;
 async function route() {
+  if (enabled() && !user()) return; // مقفول: شاشة القفل هي اللي ظاهرة
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const my = ++token;
   const hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[0];
   const params = path.match(hit[0]) || [];
-  const mod = await hit[1]();
+  const ok = !hit[2] || can(hit[2]);
+  const mod = ok ? await hit[1]() : { title: 'مش مسموح' };
   if (my !== token) return;
 
   const first = path.split('/')[0];
@@ -67,7 +124,8 @@ async function route() {
     const old = $('#view'), view = old.cloneNode(false);
     old.replaceWith(view);
     view.classList.remove('is-in'); void view.offsetWidth; view.classList.add('is-in');
-    cleanup = (await mod.render(view, params, { navigate })) || null;
+    if (ok) cleanup = (await mod.render(view, params, { navigate })) || null;
+    else deny(view);
     $('#top-title').textContent = mod.title || '';
     document.title = `${mod.title ? mod.title + ' — ' : ''}Dress Code`;
   };
@@ -80,17 +138,29 @@ async function route() {
 
 export function navigate(to) { location.hash = '#/' + to; }
 
+async function gate() {
+  if (user()) closeLock();
+  if (enabled() && !user()) {
+    cleanup?.(); cleanup = null;
+    $('#view').innerHTML = '';
+    await showLock();
+  }
+  buildNav();
+  await route();
+}
+
 async function start() {
-  $('#side-nav').innerHTML = navHTML('navi');
-  $('#tabbar').innerHTML = navHTML('tab');
-  wireMore();
   $('#ver').textContent = 'نسخة ' + VERSION;
   ripple(document.body);
   await boot();
+  await initAuth();
+  $('#me').addEventListener('click', () => meMenu());
+  $('#me-top').addEventListener('click', () => meMenu());
   addEventListener('hashchange', route);
-  await route();
-  // لو اتغيرت بيانات من تاب تاني نعيد الشاشة
-  onChange(() => {});
+  // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
+  onAuth(() => gate());
+  startIdle();
+  await gate();
   registerSW();
   try { await navigator.storage?.persist?.(); } catch {}
 }

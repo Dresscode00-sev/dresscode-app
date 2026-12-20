@@ -8,6 +8,7 @@ import { db, uid } from './db.js';
 import { log, money } from './store.js';
 import { PAY, summary, isActive } from './bookings.js';
 import { today, addDays, iso } from './dates.js';
+import { user, must, isOwner } from './auth.js';
 
 export const KIND = {
   rent:     { cash: 1,  rev: 1,  ins: 0,  label: PAY.rent, group: 'in' },
@@ -92,24 +93,28 @@ export function receivables(bs, pays) {
 }
 
 export async function addManual({ kind, amount, method, category = '', note = '', day }) {
+  must(kind === 'expense' ? 'money.expense' : 'money.withdraw');
   amount = Number(amount) || 0;
   if (amount <= 0) throw new Error('اكتبي المبلغ');
   // لو اختارتي يوم قديم، الحركة بتتسجل في اليوم ده (الضهر)
   const at = day && day !== today() ? new Date(day + 'T12:00:00').getTime() : Date.now();
-  const p = { id: uid(), kind, amount, method, category, note, at, by: (await db.meta('user', {}))?.name || 'الأدمن', manual: true };
+  const p = { id: uid(), kind, amount, method, category, note, at, by: user()?.name || 'الأدمن', byId: user()?.id || null, manual: true };
   await db.put('payments', p);
   await log('money', p.id, `${KIND[kind].label}${category ? ` (${category})` : ''} ${money(amount)}${note ? ` · ${note}` : ''}`);
   return p;
 }
 export async function deleteManual(p) {
   if (!p.manual) throw new Error('الحركة دي تبع حجز، اتعاملي معاها من صفحة الحجز');
+  // الموظفة تمسح اللي سجلته هي بس، وصاحبة المحل تمسح أي حاجة
+  if (!isOwner() && p.byId !== user()?.id) throw new Error('تقدري تمسحي الحركات اللي إنتي سجلتيها بس');
   await db.del('payments', p.id);
   await log('money', p.id, `مسح ${KIND[p.kind].label} ${money(p.amount)}`);
 }
 
 // عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
 export async function saveCount({ method, expected, counted, note }) {
-  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note };
+  must('money.count');
+  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note, by: user()?.name || 'الأدمن' };
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));

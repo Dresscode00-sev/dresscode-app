@@ -5,6 +5,7 @@ import { dresses, site, sortSizes } from './store.js';
 import { photosOf } from './images.js';
 import { isActive, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
+import { must } from './auth.js';
 
 const enc = new TextEncoder();
 async function hash(blob) {
@@ -116,6 +117,7 @@ export async function testConnection(cfg) {
 }
 
 export async function publish(cfg, onStep = () => {}) {
+  must('site.edit');
   onStep('بجهّز الملفات');
   const { files, count } = await build();
   const uploaded = new Set(await db.meta('uploaded', []));
