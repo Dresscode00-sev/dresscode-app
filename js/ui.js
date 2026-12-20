@@ -1,0 +1,96 @@
+// أدوات صغيرة للشاشات: أيقونات، تنبيهات، نوافذ، وأنيميشن.
+
+export const $ = (s, el = document) => el.querySelector(s);
+export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const P = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  dress: '<path d="M9 2.5v3.5l-1.2 3 2 1.5L5 21.5h14l-4.8-11 2-1.5-1.2-3V2.5"/><path d="M9.6 6q2.4 1.6 4.8 0M8 21.5q1.5-5 4-10.5 2.5 5.5 4 10.5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-5-6.7"/>',
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 9v.01M18 15v.01"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
+  star: '<path d="M12 3l2.7 5.6 6.2.9-4.5 4.4 1 6.1L12 17.3 6.6 20l1-6.1L3.1 9.5l6.2-.9z"/>',
+  zoom: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/>',
+  back: '<path d="M9 6l6 6-6 6"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+  desktop: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  wa: '<path d="M3 21l1.6-4.8A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1.2-1.4-1.8-1-.9.8a4 4 0 0 1-2.4-2.4l.8-.9-1-1.8z"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4.4-1"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17v.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+  grip: '<path d="M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"/>',
+  map: '<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+};
+export const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ''}</svg>`;
+
+// تنبيه صغير بيطلع تحت
+export function toast(text, tone = 'ok', ms = 2600) {
+  const t = document.createElement('div');
+  t.className = `toast toast--${tone}`;
+  t.innerHTML = `${icon(tone === 'bad' ? 'alert' : tone === 'info' ? 'info' : 'check')}<span>${esc(text)}</span>`;
+  $('#toasts').appendChild(t);
+  setTimeout(() => { t.classList.add('is-out'); t.addEventListener('animationend', () => t.remove(), { once: true }); }, ms);
+}
+
+// نافذة: بترجع Promise بالنتيجة
+export function modal(html, setup) {
+  // كل نافذة بتاخد حاوية جديدة، عشان أحداث النافذة اللي قبلها متشتغلش فيها
+  const dlg = $('#modal'), old = $('#modal-in'), box = old.cloneNode(false);
+  old.replaceWith(box);
+  box.innerHTML = html;
+  return new Promise((resolve) => {
+    const done = (v) => { dlg.classList.add('is-closing'); setTimeout(() => { dlg.close(); dlg.classList.remove('is-closing'); resolve(v); }, reduced() ? 0 : 180); };
+    dlg.onclick = (e) => { if (e.target === dlg) done(null); };
+    dlg.oncancel = (e) => { e.preventDefault(); done(null); };
+    setup?.(box, done);
+    dlg.showModal();
+  });
+}
+
+export function confirmBox(title, text, { ok = 'أيوه', tone = 'bad' } = {}) {
+  return modal(`<h3 class="modal__t">${esc(title)}</h3><p class="modal__p">${esc(text)}</p>
+    <div class="modal__acts"><button class="btn btn--${tone === 'bad' ? 'danger' : 'gold'}" data-ok>${esc(ok)}</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
+  (box, done) => { $('[data-ok]', box).onclick = () => done(true); $('[data-no]', box).onclick = () => done(false); });
+}
+
+// أرقام بتعد لحد قيمتها
+export function countUp(el, to, { dur = 900, fmt = (n) => Math.round(n).toLocaleString('ar-EG-u-nu-latn') } = {}) {
+  if (reduced()) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = fmt(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+// موجة لمسة على الزراير
+export function ripple(root) {
+  root.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('.btn, .chip, .navi, .tab');
+    if (!b || reduced()) return;
+    const r = b.getBoundingClientRect(), s = Math.max(r.width, r.height) * 2;
+    const w = document.createElement('span');
+    w.className = 'rpl';
+    w.style.cssText = `width:${s}px;height:${s}px;left:${e.clientX - r.left - s / 2}px;top:${e.clientY - r.top - s / 2}px`;
+    b.appendChild(w);
+    w.addEventListener('animationend', () => w.remove(), { once: true });
+  });
+}
+
+// العناصر بتدخل ورا بعض
+export function stagger(el, sel = '.st') {
+  $$(sel, el).forEach((n, i) => n.style.setProperty('--i', Math.min(i, 14)));
+}

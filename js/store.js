@@ -1,0 +1,114 @@
+// منطق الشغل: الفساتين، الأنواع والمقاسات، ومحتوى الموقع.
+import { db, uid } from './db.js';
+import { SITE, SAMPLE } from './seed.js';
+
+export const STATUSES = [
+  { id: 'available', label: 'متاح', tone: 'ok' },
+  { id: 'booked', label: 'محجوز', tone: 'gold' },
+  { id: 'out', label: 'مع العميلة', tone: 'info' },
+  { id: 'cleaning', label: 'تنظيف', tone: 'cyan' },
+  { id: 'alteration', label: 'تعديل', tone: 'violet' },
+  { id: 'damaged', label: 'تالف', tone: 'bad' },
+  { id: 'sold', label: 'اتباع', tone: 'mute' },
+];
+export const statusOf = (id) => STATUSES.find((s) => s.id === id) || STATUSES[0];
+
+const DEFAULT_SETTINGS = {
+  types: [
+    { name: 'زفاف', prefix: 'W' },
+    { name: 'سواريه', prefix: 'E' },
+    { name: 'خطوبة', prefix: 'S' },
+  ],
+  sizes: ['34', '36', '38', '40', '42', '44', '46'],
+  currency: 'ج.م',
+  cleanDays: 2,        // أيام التنظيف بعد رجوع الفستان، الفستان بيفضل مقفول فيها
+  pickupBefore: 1,     // الاستلام بيبقى قبل المناسبة بيوم
+  returnAfter: 1,      // والرجوع بعدها بيوم
+  methods: ['كاش', 'إنستاباي', 'فودافون كاش', 'تحويل بنكي'],
+  // رسايل الواتساب: الكلام اللي بين {} البرنامج بيحط مكانه البيانات الحقيقية
+  templates: {
+    confirm: 'أهلاً يا {الاسم} 🤍\nحجزك في Dress Code اتأكد.\n\nالفستان: {الكود}\nيوم المناسبة: {المناسبة}\nالاستلام: {الاستلام}\nالرجوع: {الرجوع}\n\nالمدفوع: {المدفوع}\nالباقي: {الباقي}\nالتأمين وقت الاستلام: {التأمين}\n\nرقم الحجز: {رقم_الحجز}\nمستنيينك 🤍',
+    pickup: 'أهلاً يا {الاسم} 🤍\nبنفكّرك إن استلام فستانك {الكود} {يوم_الاستلام}، {الاستلام}.\nالباقي {الباقي}، والتأمين {التأمين} بيترد لك لما الفستان يرجع.\nالعنوان: {العنوان}',
+    return: 'أهلاً يا {الاسم} 🤍\nنتمنى تكون المناسبة كانت تجنن.\nبنفكّرك إن رجوع الفستان {الكود} {يوم_الرجوع}، {الرجوع}.\nشكراً ليكي!',
+    late: 'أهلاً يا {الاسم}،\nالفستان {الكود} كان ميعاد رجوعه {الرجوع} ولسه مرجعش.\nياريت تكلّمينا نتفق على ميعاد، عشان في عروسة تانية مستنياه 🙏',
+    thanks: 'شكراً يا {الاسم} إنك اخترتي Dress Code 🤍\nالفستان رجع بالسلامة{رد_التأمين}.\nنتشرف بيكي في أي مناسبة جاية، ولو عجبتك الخدمة ابعتيلنا صورتك بالفستان 📸',
+    debt: 'أهلاً يا {الاسم}،\nبعد ما الفستان {الكود} رجع لقينا: {سبب_الخصم}.\nقيمة التصليح {الخصم}، اتخصم منها {اتخصم_من_التأمين} من التأمين، وفاضل {المديونية}.\nرقم الحجز: {رقم_الحجز}',
+  },
+};
+
+export async function boot() {
+  if (await db.meta('seeded')) return;
+  await db.setMeta('settings', DEFAULT_SETTINGS);
+  await db.setMeta('site', SITE);
+  const now = Date.now();
+  for (const [i, d] of SAMPLE.dresses.entries()) {
+    await db.put('dresses', {
+      id: uid(), code: d.code, name: d.name, type: d.type, sizes: d.sizes.map(String), color: d.color,
+      status: 'available', visible: d.visible, forSale: d.forSale,
+      rentPrice: null, salePrice: null, deposit: null, cost: null,
+      description: '', photos: [], art: d.art, sample: true,
+      createdAt: now + i, updatedAt: now + i,
+    });
+  }
+  await db.setMeta('seeded', true);
+}
+
+// أي إعداد جديد بيتضاف في نسخة جديدة بياخد قيمته الافتراضية، من غير ما يمسح اللي اتعدّل قبل كده
+export async function settings() {
+  const s = await db.meta('settings', {});
+  return { ...structuredClone(DEFAULT_SETTINGS), ...s, templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
+}
+export const DEFAULT_TEMPLATES = DEFAULT_SETTINGS.templates;
+export const saveSettings = (s) => db.setMeta('settings', s);
+export const site = () => db.meta('site', SITE);
+export async function saveSite(s) { await db.setMeta('site', s); await db.setMeta('siteDirty', true); }
+
+export async function dresses() {
+  const all = await db.all('dresses');
+  return all.sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
+}
+
+// كود جديد على حسب النوع: W-015 بعد آخر زفاف مثلاً
+export async function nextCode(type) {
+  const s = await settings();
+  const prefix = (s.types.find((t) => t.name === type) || {}).prefix || 'X';
+  const nums = (await db.all('dresses')).map((d) => d.code).filter((c) => c?.startsWith(prefix + '-')).map((c) => parseInt(c.split('-')[1], 10) || 0);
+  return `${prefix}-${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0')}`;
+}
+
+export async function saveDress(d) {
+  d.updatedAt = Date.now();
+  if (!d.id) d.id = uid();
+  if (!d.createdAt) d.createdAt = d.updatedAt;
+  await db.put('dresses', d);
+  // لو الكود اتغير، الحجوزات بتاخد الكود الجديد
+  for (const b of await db.byIndex('bookings', 'dressId', d.id)) if (b.dressCode !== d.code) { b.dressCode = d.code; await db.put('bookings', b); }
+  await db.setMeta('siteDirty', true);
+  await log('dress', d.id, `تعديل فستان ${d.code}`);
+  return d;
+}
+
+export async function deleteDress(d) {
+  const active = (await db.byIndex('bookings', 'dressId', d.id)).filter((b) => b.status === 'reserved' || b.status === 'out');
+  if (active.length) throw new Error(`الفستان ده عليه ${active.length} حجز شغال. الغيه أو خلّصيه الأول.`);
+  for (const p of await db.byIndex('photos', 'dressId', d.id)) await db.del('photos', p.id);
+  await db.del('dresses', d.id);
+  await db.setMeta('siteDirty', true);
+  await log('dress', d.id, `مسح فستان ${d.code}`);
+}
+
+export async function log(kind, ref, text) {
+  await db.put('log', { id: uid(), at: Date.now(), kind, ref, text, by: (await db.meta('user', {}))?.name || 'الأدمن' });
+}
+
+// أرقام مصر: 01xxxxxxxxx → 201xxxxxxxxx (الصيغة اللي الواتساب عايزها)
+export function normalizePhone(v) {
+  let p = String(v || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
+  p = p.replace(/[^\d+]/g, '').replace(/^\+/, '');
+  if (/^01\d{9}$/.test(p)) p = '2' + p;
+  if (/^0020/.test(p)) p = p.slice(2);
+  return p;
+}
+export const validPhone = (p) => /^\d{10,15}$/.test(p);
+
+export const money = (n, cur = 'ج.م') => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('ar-EG-u-nu-latn')} ${cur}`);
