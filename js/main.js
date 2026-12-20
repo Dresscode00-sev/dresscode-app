@@ -4,7 +4,21 @@ import { boot } from './store.js';
 import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
+
+// زرار الحساب: لو صفحة قديمة من الكاش مفيهاش الزرار، البرنامج بيعمله بنفسه
+function meBtn(id) {
+  let b = document.getElementById(id);
+  if (b) return b;
+  b = document.createElement('button');
+  b.type = 'button'; b.id = id; b.hidden = true;
+  b.className = id === 'me' ? 'me' : 'me me--top';
+  b.setAttribute('aria-label', 'حسابي');
+  if (id === 'me') document.querySelector('.side__foot')?.prepend(b);
+  else document.querySelector('#top-title')?.after(b);
+  b.addEventListener('click', () => meMenu());
+  return b;
+}
 
 // perm: الصلاحية اللي لازم تبقى معاها عشان تشوف الشاشة. staff = صاحبة المحل بس
 const NAV = [
@@ -69,7 +83,7 @@ function buildNav() {
   wireMore();
   const u = user();
   for (const id of ['#me', '#me-top']) {
-    const b = $(id);
+    const b = meBtn(id.slice(1));
     b.hidden = !enabled() || !u;
     if (u) b.innerHTML = id === '#me'
       ? `${avatar(u, 'ava--sm')}<span><b>${esc(u.name)}</b><small>${u.role === 'owner' ? 'صاحبة المحل' : 'موظفة'} · دوسي عشان تقفلي</small></span>${icon('lock')}`
@@ -154,8 +168,7 @@ async function start() {
   ripple(document.body);
   await boot();
   await initAuth();
-  $('#me').addEventListener('click', () => meMenu());
-  $('#me-top').addEventListener('click', () => meMenu());
+  for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => meMenu()); else meBtn(id); }
   addEventListener('hashchange', route);
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   onAuth(() => gate());
