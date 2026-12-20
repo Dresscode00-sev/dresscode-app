@@ -2,6 +2,7 @@ import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
 import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES, sortSizes } from '../store.js';
 import { TEMPLATE_LABELS } from '../bookings.js';
 import { VERSION } from '../main.js';
+import { isOwner, enabled, people } from '../auth.js';
 
 export const title = 'الإعدادات';
 
@@ -40,6 +41,11 @@ export async function render(el) {
         <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} ${s.templates[k] !== DEFAULT_TEMPLATES[k] ? `<button type="button" class="hint" data-treset="${k}" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</label><textarea class="in" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
       </section>
+      ${isOwner() ? `<a class="card st stack sx-link" href="#/staff" style="gap:8px">
+        <h2 class="sec" style="margin:0">${icon('shield')}الموظفين والصلاحيات</h2>
+        <p style="margin:0">${enabled() ? `فيه ${people().length} حساب. ضيفي موظفة أو غيّري صلاحياتها.` : 'البرنامج لسه مفتوح لأي حد. اعملي رقم سري ليكي وللموظفين.'}</p>
+        <span class="btn btn--dark btn--sm" style="justify-self:start">${enabled() ? 'افتحي' : 'احمي البرنامج'}</span>
+      </a>` : ''}
       <section class="card st stack" style="gap:8px">
         <h2 class="sec" style="margin:0">عن البرنامج</h2>
         <p style="margin:0">نسخة ${VERSION}. البرنامج بيتحدّث لوحده: لما تنزل نسخة جديدة هيظهرلك زرار "حدّث دلوقتي".</p>

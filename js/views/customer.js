@@ -4,9 +4,11 @@ import { db, onChange } from '../db.js';
 import { settings, money, normalizePhone, validPhone } from '../store.js';
 import { PAY, waLink } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
-import { customerStats, showPhone, initials, saveCustomer, phoneTaken, deleteCustomer, saveIdCard, idCards, deleteIdCard, logIdView, TAG_SUGGEST } from '../customers.js';
+import { customerStats, showPhone, initials, saveCustomer, phoneTaken, deleteCustomer, saveIdCard, idCards, idCardBlob, deleteIdCard, logIdView, TAG_SUGGEST } from '../customers.js';
 import { urlFor } from '../images.js';
 import { hue } from './customers.js';
+import { can, enabled, canOpenIds } from '../auth.js';
+import { askPin } from '../lock.js';
 
 export let title = 'عميلة';
 
@@ -18,12 +20,21 @@ export async function render(el, params, { navigate }) {
   c.tags ||= [];
   const m = (n) => money(n, s.currency);
   let x, ctx, cards, pays, shown = new Set();
+  // صور البطاقة المتشفرة بتتفك في الذاكرة بس، والروابط بتتمسح أول ما الشاشة تتقفل
+  let urls = {};
+  const freeUrls = () => { Object.values(urls).forEach((u) => u.startsWith('blob:') && URL.revokeObjectURL(u)); urls = {}; };
+  const edit = can('customer.edit'), idAdd = can('id.add'), idView = can('id.view');
 
   async function load() {
     c = await db.get('customers', c.id) || c; c.tags ||= [];
     x = (await customerStats()).get(c.id);
     ctx = await loadCtx();
     cards = await idCards(c.id);
+    freeUrls();
+    for (const k of cards) {
+      if (k.blob) { if (idView) urls[k.side] = urlFor(k.blob); continue; }
+      if (idView && canOpenIds()) { try { urls[k.side] = URL.createObjectURL(await idCardBlob(k)); } catch { /* مفتاح قديم */ } }
+    }
     pays = (await db.byIndex('payments', 'customerId', c.id)).sort((a, b) => b.at - a.at);
   }
 
@@ -40,7 +51,7 @@ export async function render(el, params, { navigate }) {
       <div class="chead__acts">
         <a class="btn btn--ghost btn--icon" href="tel:+${esc(c.phone)}" aria-label="اتصلي">${icon('phone')}</a>
         <a class="btn btn--wa btn--icon" href="${waLink(c.phone, '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
-        <a class="btn btn--gold" href="#/booking/new?customer=${c.id}">${icon('plus')}حجز جديد ليها</a>
+        ${can('booking.create') ? `<a class="btn btn--gold" href="#/booking/new?customer=${c.id}">${icon('plus')}حجز جديد ليها</a>` : ''}
       </div>
     </div>
 
@@ -65,16 +76,21 @@ export async function render(el, params, { navigate }) {
       </div>
 
       <div class="stack">
-        <section class="card st idcard">
-          <h2 class="sec">${icon('eyeOff')}صورة البطاقة <small>محمية</small></h2>
-          <p class="hint" style="margin:0 0 12px">على الجهاز ده بس، ومبتطلعش على الموقع أبداً. بتبان مطموسة، ودوسي عليها عشان تتفتح، وكل مرة بتتفتح بتتسجل.</p>
-          <div class="idg">${['front', 'back'].map((side) => { const k = cards.find((y) => y.side === side);
-            return `<div class="idc${k ? ' has' : ''}${shown.has(side) ? ' is-shown' : ''}" data-side="${side}">
-              ${k ? `<button type="button" class="idc__img" data-show="${side}" aria-label="افتحي صورة ${side === 'front' ? 'الوش' : 'الضهر'}"><img src="${urlFor(k.blob)}" alt=""><span>${icon('eye')}دوسي عشان تشوفي</span></button>
-                <div class="idc__acts"><label class="btn btn--ghost btn--sm">${icon('camera')}غيّري<input type="file" accept="image/*" capture="environment" data-up="${side}" hidden></label><button type="button" class="btn btn--ghost btn--sm btn--icon" data-del="${k.id}" aria-label="امسحي">${icon('trash')}</button></div>`
-              : `<label class="idc__add">${icon('camera')}<b>${side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة'}</b><small>صوّري أو اختاري صورة</small><input type="file" accept="image/*" capture="environment" data-up="${side}" hidden></label>`}
-            </div>`; }).join('')}</div>
-        </section>
+        ${idAdd || idView ? `<section class="card st idcard">
+          <h2 class="sec">${icon('eyeOff')}صورة البطاقة <small>${enabled() ? 'متشفرة' : 'محمية'}</small></h2>
+          <p class="hint" style="margin:0 0 12px">${enabled()
+            ? `متشفرة على الجهاز ده، ومبتطلعش على الموقع أبداً. ${idView ? 'بتبان مطموسة، ودوسي عليها عشان تتفتح، وكل مرة بتتفتح بتتسجل باسمك.' : 'تقدري تصوّريها، بس فتحها محتاج صلاحية من صاحبة المحل.'}`
+            : 'على الجهاز ده بس، ومبتطلعش على الموقع أبداً. بتبان مطموسة، ودوسي عليها عشان تتفتح، وكل مرة بتتفتح بتتسجل.'}</p>
+          <div class="idg">${['front', 'back'].map((side) => { const k = cards.find((y) => y.side === side); const label = side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة';
+            const up = idAdd ? `<input type="file" accept="image/*" capture="environment" data-up="${side}" hidden>` : '';
+            let body;
+            if (k && urls[side]) body = `<button type="button" class="idc__img" data-show="${side}" aria-label="افتحي صورة ${side === 'front' ? 'الوش' : 'الضهر'}"><img src="${urls[side]}" alt=""><span>${icon('eye')}دوسي عشان تشوفي</span></button>
+                <div class="idc__acts">${idAdd ? `<label class="btn btn--ghost btn--sm">${icon('camera')}غيّري${up}</label>` : ''}<button type="button" class="btn btn--ghost btn--sm btn--icon" data-del="${k.id}" aria-label="امسحي">${icon('trash')}</button></div>`;
+            else if (k && idView) body = `<button type="button" class="idc__lock" data-unlock>${icon('lock')}<b>${label}</b><small>متشفرة · اكتبي رقمك السري عشان تفتحيها</small></button>`;
+            else if (k) body = `<div class="idc__lock is-sealed">${icon('lock')}<b>${label}</b><small>اتحفظت ومتشفرة ✓</small>${idAdd ? `<label class="btn btn--ghost btn--sm" style="margin-top:6px">${icon('camera')}غيّري${up}</label>` : ''}</div>`;
+            else body = idAdd ? `<label class="idc__add">${icon('camera')}<b>${label}</b><small>صوّري أو اختاري صورة</small>${up}</label>` : `<div class="idc__lock is-empty">${icon('image')}<b>${label}</b><small>لسه متصوّرتش</small></div>`;
+            return `<div class="idc${k ? ' has' : ''}${shown.has(side) ? ' is-shown' : ''}" data-side="${side}">${body}</div>`; }).join('')}</div>
+        </section>` : ''}
 
         <section class="card st">
           <h2 class="sec">${icon('users')}البيانات</h2>
@@ -91,10 +107,14 @@ export async function render(el, params, { navigate }) {
           <p class="hint" id="c-saved" style="margin:10px 0 0;min-height:1.4em"></p>
         </section>
 
-        ${x.bookings.length ? '' : `<button class="btn btn--ghost st" id="c-del" style="color:var(--bad);justify-self:start">${icon('trash')}امسحي العميلة</button>`}
+        ${x.bookings.length || !can('customer.delete') ? '' : `<button class="btn btn--ghost st" id="c-del" style="color:var(--bad);justify-self:start">${icon('trash')}امسحي العميلة</button>`}
       </div>
     </div>`;
     stagger(el);
+    if (!edit) {
+      $$('[data-f], #c-no, #tags button', el).forEach((i) => { i.disabled = true; });
+      $('#c-saved', el).textContent = 'تعديل بيانات العملاء محتاج صلاحية من صاحبة المحل.';
+    }
     $$('.kpi [data-n]', el).forEach((b) => countUp(b, +b.dataset.n, b.hasAttribute('data-money') ? { fmt: (n) => m(Math.round(n)) } : undefined));
   }
 
@@ -120,8 +140,8 @@ export async function render(el, params, { navigate }) {
     if (e.target.id === 'c-no') { c.noOffers = e.target.checked; save(c.noOffers ? 'وقف العروض' : 'رجوع العروض'); }
     const side = e.target.dataset.up;
     if (side && e.target.files[0]) {
-      try { await saveIdCard(c, side, e.target.files[0]); shown.add(side); toast('صورة البطاقة اتحفظت على الجهاز'); }
-      catch { toast('مقدرتش أقرا الصورة دي', 'bad'); }
+      try { await saveIdCard(c, side, e.target.files[0]); shown.add(side); toast(enabled() ? 'صورة البطاقة اتحفظت متشفرة' : 'صورة البطاقة اتحفظت على الجهاز'); }
+      catch (err) { toast(err.message?.startsWith('مش مسموح') ? err.message : 'مقدرتش أقرا الصورة دي', 'bad'); }
     }
   });
   el.addEventListener('click', async (e) => {
@@ -138,10 +158,11 @@ export async function render(el, params, { navigate }) {
       const side = sh.dataset.show;
       if (shown.has(side)) { // فتح بالحجم الكامل
         const k = cards.find((y) => y.side === side);
-        modal(`<img src="${urlFor(k.blob)}" alt="صورة البطاقة" style="width:100%;border-radius:14px;display:block"><div class="modal__acts"><button class="btn btn--ghost" data-no>اقفلي</button></div>`, (box, done) => { $('[data-no]', box).onclick = () => done(); });
+        modal(`<img src="${urls[side]}" alt="صورة البطاقة" style="width:100%;border-radius:14px;display:block"><div class="modal__acts"><button class="btn btn--ghost" data-no>اقفلي</button></div>`, (box, done) => { $('[data-no]', box).onclick = () => done(); });
       } else { shown.add(side); sh.closest('.idc').classList.add('is-shown'); await logIdView(c); }
       return;
     }
+    if (e.target.closest('[data-unlock]')) { if (await askPin('عشان تفتحي صور البطايق المتشفرة')) { await load(); paint(); } return; }
     const del = e.target.closest('[data-del]');
     if (del && await confirmBox('تمسحي صورة البطاقة؟', 'الصورة هتتمسح من الجهاز ومش هترجع.', { ok: 'امسحي' })) { await deleteIdCard(cards.find((y) => y.id === del.dataset.del), c); return; }
     const w = e.target.closest('[data-wa]');
@@ -152,8 +173,9 @@ export async function render(el, params, { navigate }) {
   });
 
   let rt;
-  return onChange((name) => {
+  const off = onChange((name) => {
     if (!['idcards', 'bookings', 'payments'].includes(name)) return;
     clearTimeout(rt); rt = setTimeout(async () => { await load(); paint(); }, 200);
   });
+  return () => { off(); clearTimeout(rt); freeUrls(); };
 }

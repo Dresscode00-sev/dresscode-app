@@ -4,6 +4,7 @@ import { allBookings, isActive, isLate, pickupMissed, blockEnd, effectiveReturn,
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, monthGrid, monthName, WEEK, fmt, rel, parse, iso } from '../dates.js';
 import { normalizePhone } from '../store.js';
+import { can } from '../auth.js';
 
 export const title = 'الحجوزات';
 
@@ -20,7 +21,7 @@ export async function render(el, _p, { navigate }) {
   el.innerHTML = `
   <div class="head">
     <div><h1>الحجوزات</h1><p id="sub">&nbsp;</p></div>
-    <div class="head__acts"><a class="btn btn--gold" href="#/booking/new">${icon('plus')}حجز جديد</a></div>
+    ${can('booking.create') ? `<div class="head__acts"><a class="btn btn--gold" href="#/booking/new">${icon('plus')}حجز جديد</a></div>` : ''}
   </div>
   <div class="tools"><div class="seg" id="views" role="tablist">
     <button data-v="today" role="tab">${icon('clock')}النهارده</button>
@@ -52,7 +53,7 @@ export async function render(el, _p, { navigate }) {
       <div class="kpi st"><span>${icon('alert')}متأخرين</span><b data-n="${late.length}" style="color:${late.length ? 'var(--bad)' : 'var(--ink)'}">0</b><small>فستان مرجعش في ميعاده</small></div>
       <div class="kpi kpi--dark st"><span>${icon('calendar')}الأسبوع ده</span><b data-n="${week}">0</b><small>استلام في 7 أيام</small></div>
     </div>
-    ${empty ? `<div class="card empty st">${icon('calendar')}<p>مفيش مواعيد قريبة. أول ما تعملي حجز هيظهر هنا.</p><a class="btn btn--dark" href="#/booking/new">${icon('plus')}اعملي أول حجز</a></div>` : ''}
+    ${empty ? `<div class="card empty st">${icon('calendar')}<p>مفيش مواعيد قريبة. أول ما تعملي حجز هيظهر هنا.</p>${can('booking.create') ? `<a class="btn btn--dark" href="#/booking/new">${icon('plus')}اعملي أول حجز</a>` : ''}</div>` : ''}
     <div class="agenda-grid">
       ${sec('متأخرين في الرجوع', late, (b) => ({ note: `كان المفروض يرجع ${rel(b.ret)}`, wa: 'late' }), 'bad')}
       ${sec('ميعاد استلامهم فات', missed, (b) => ({ note: `كان ميعاد الاستلام ${rel(b.pickup)}. سلّميه أو الغي الحجز.`, wa: 'pickup' }), 'bad')}
@@ -109,7 +110,7 @@ export async function render(el, _p, { navigate }) {
       <section class="card st cal-day">
         <h2 class="sec">${fmt(state.day)} <small>${rel(state.day)}</small></h2>
         ${dayList.length ? `<div class="rows">${dayList.map(([b, p]) => rowHTML(b, ctx, { note: `<span class="cb-tag cb--${p}">${PH[p]}</span>` })).join('')}</div>` : '<p class="hint">مفيش فساتين محجوزة اليوم ده.</p>'}
-        <a class="btn btn--dark" style="margin-top:14px;width:100%" href="#/booking/new?event=${state.day}${state.dress ? '&dress=' + state.dress : ''}">${icon('plus')}حجز مناسبته اليوم ده</a>
+        ${can('booking.create') ? `<a class="btn btn--dark" style="margin-top:14px;width:100%" href="#/booking/new?event=${state.day}${state.dress ? '&dress=' + state.dress : ''}">${icon('plus')}حجز مناسبته اليوم ده</a>` : ''}
       </section>
     </div>`;
   }

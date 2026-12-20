@@ -3,6 +3,7 @@ import { STATUSES, settings, saveSettings, nextCode, saveDress, deleteDress, dre
 import { db, uid } from '../db.js';
 import { processPhoto, photosOf, thumb, checkQuality, GUIDE, kb } from '../images.js';
 import { openOriginal } from '../viewer.js';
+import { can } from '../auth.js';
 
 export let title = 'فستان';
 
@@ -19,6 +20,8 @@ export async function render(el, params, { navigate }) {
       rentPrice: null, salePrice: null, deposit: null, cost: null, description: '', photos: [] };
   }
   title = isNew ? 'فستان جديد' : d.code;
+  // من غير صلاحية التعديل: بتتفرج بس (ولو معاها صلاحية الحالة تقدر تغيّرها وتحفظ)
+  const canEdit = can('dress.edit'), canStatus = canEdit || can('dress.status');
   const draft = structuredClone(d);
   let photos = isNew ? [] : await photosOf(d);
   const addedNow = new Set();
@@ -108,6 +111,15 @@ export async function render(el, params, { navigate }) {
     <button class="btn btn--gold" id="save">${icon('check')}احفظي</button>
   </div>`;
   stagger(el);
+  if (!can('dress.cost')) $('#cost', el).closest('.f').hidden = true;
+  if (!can('dress.delete')) $('#del', el)?.remove();
+  if (!can('booking.create')) $('#dbk .btn', el)?.remove();
+  if (!canEdit) {
+    el.classList.add('is-readonly');
+    $('#drop', el).hidden = true;
+    $('.head', el).insertAdjacentHTML('afterend', `<div class="callout st" style="margin-bottom:16px"><span>${icon('eye')}</span><div><b>بتتفرجي بس.</b> ${canStatus ? 'تقدري تغيّري حالة الفستان وتحفظي.' : 'تعديل الفستان محتاج صلاحية من صاحبة المحل.'}</div></div>`);
+    if (!canStatus) $('#save', el).remove();
+  }
 
   const setDirty = () => { dirty = true; $('#msg', el).innerHTML = '<span class="dirty-dot"></span>في تعديلات لسه متحفظتش'; };
 
@@ -118,6 +130,10 @@ export async function render(el, params, { navigate }) {
       '<button type="button" class="chip" id="add-size">+ مقاس جديد</button>';
   }
   sizes();
+  if (!canEdit) {
+    $('#add-size', el)?.remove();
+    $$('.form input, .form select, .form textarea', el).forEach((i) => { if (!(canStatus && i.name === 'st')) i.disabled = true; });
+  }
   $('#sizes', el).addEventListener('change', (e) => {
     const v = e.target.value;
     draft.sizes = e.target.checked ? sortSizes([...draft.sizes, v]) : draft.sizes.filter((z) => z !== v);
@@ -187,16 +203,16 @@ export async function render(el, params, { navigate }) {
   function paintPhotos() {
     $('#phs', el).innerHTML = photos.map((p, i) => {
       const notes = checkQuality(p), worst = notes.some((n) => n.tone === 'bad') ? 'bad' : notes.length ? 'warn' : 'ok';
-      return `<div class="ph" draggable="true" data-id="${p.id}">
+      return `<div class="ph" draggable="${canEdit}" data-id="${p.id}">
         <img src="${thumb(p)}" alt="صورة ${i + 1}" style="object-position:${p.focus.x}% ${p.focus.y}%">
         ${i === 0 ? '<span class="ph__cover">الغلاف</span>' : ''}
         <span class="ph__q ${worst}" title="${worst === 'ok' ? 'جودة ممتازة' : 'دوسي عشان تشوفي الملاحظات'}" data-q="${p.id}">${icon(worst === 'ok' ? 'check' : 'alert')}</span>
         ${focusMode === p.id ? `<span class="ph__focus" style="left:${p.focus.x}%;top:${p.focus.y}%"></span>` : ''}
         <div class="ph__acts">
           <button type="button" data-a="view" title="شوفي الأصل بالجودة الكاملة">${icon('zoom')}</button>
-          <button type="button" data-a="focus" title="حددي نص الفستان">${icon('target')}</button>
+          ${canEdit ? `<button type="button" data-a="focus" title="حددي نص الفستان">${icon('target')}</button>
           ${i ? `<button type="button" data-a="cover" title="خليها الغلاف">${icon('star')}</button>` : ''}
-          <button type="button" data-a="del" title="امسحي الصورة">${icon('trash')}</button>
+          <button type="button" data-a="del" title="امسحي الصورة">${icon('trash')}</button>` : ''}
         </div>
       </div>`;
     }).join('');

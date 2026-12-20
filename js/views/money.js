@@ -3,6 +3,7 @@ import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp } from '..
 import { onChange } from '../db.js';
 import { settings, money } from '../store.js';
 import { rel, today } from '../dates.js';
+import { can, enabled, isOwner, user } from '../auth.js';
 import { KIND, MANUAL, EXPENSE_CATS, periods, ledger, periodTotals, balances, receivables, addManual, deleteManual, saveCount, drawerCounts, stockValue } from '../money.js';
 
 export const title = 'الفلوس';
@@ -15,14 +16,15 @@ export async function render(el) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const state = { p: P.find((x) => x.id === q.get('p'))?.id || 'month', g: '' };
   let L, counts, stock;
+  const me = user();
 
   el.innerHTML = `
   <div class="head">
     <div><h1>الفلوس</h1><p>الدخل لوحده، والتأمينات لوحدها، وكل حركة ليها أصل.</p></div>
     <div class="head__acts">
-      <button class="btn btn--ghost" id="box">${icon('cash')}عدّي الدرج</button>
-      <button class="btn btn--ghost" id="wd">${icon('upload')}سحب أو إيداع</button>
-      <button class="btn btn--gold" id="exp">${icon('plus')}مصروف</button>
+      ${can('money.count') ? `<button class="btn btn--ghost" id="box">${icon('cash')}عدّي الدرج</button>` : ''}
+      ${can('money.withdraw') ? `<button class="btn btn--ghost" id="wd">${icon('upload')}سحب أو إيداع</button>` : ''}
+      ${can('money.expense') ? `<button class="btn btn--gold" id="exp">${icon('plus')}مصروف</button>` : ''}
     </div>
   </div>
   <div class="tools"><div class="chips" id="per"></div></div>
@@ -84,14 +86,14 @@ export async function render(el) {
         ${Object.keys(expBy).length ? `<h3 class="sec" style="font-size:15px;margin-top:16px">المصاريف</h3><div class="brk">${Object.entries(expBy).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="brk__r"><span>${esc(k)}</span><b class="neg">${m(v)}</b></div>`).join('')}</div>` : ''}
       </section>
 
-      <section class="card st card--admin">
+      ${can('dress.cost') ? `<section class="card st card--admin">
         <h2 class="sec">${icon('eyeOff')}قيمة المخزن <small>للأدمن</small></h2>
         <div class="wallets">
           <div class="wallet"><span>تمن شرا الفساتين</span><b>${m(stock.cost)}</b><small>${stock.count} فستان${stock.missing ? ` · ${stock.missing} من غير تمن شرا` : ''}</small></div>
           <div class="wallet"><span>أسعار البيع المعروضة</span><b>${m(stock.sale)}</b><small>الفساتين اللي للبيع بس</small></div>
         </div>
-        <p class="hint" style="margin:12px 0 0">لما نعمل صلاحيات الموظفين، الكارت ده هيبان للأدمن بس.</p>
-      </section>
+        <p class="hint" style="margin:12px 0 0">${enabled() ? 'الكارت ده بيظهر لصاحبة المحل واللي معاها صلاحية تمن الشرا بس.' : 'لما تفعّلي الرقم السري والصلاحيات، الكارت ده هيبان ليكي إنتي بس.'}</p>
+      </section>` : ''}
     </div>
 
     <section class="card st">
@@ -103,8 +105,8 @@ export async function render(el) {
         return `<div class="lrow st lrow--${k.group}">
           <span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : k.group === 'box' ? 'cash' : k.group === 'ins' ? 'target' : 'cash')}</span>
           <div class="lrow__b"><b>${esc(k.label)}${p.kind === 'expense' && p.category ? ` · ${esc(p.category)}` : ''}</b><small>${who(p)}</small></div>
-          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : k.group === 'ins' ? 'held' : k.cash > 0 ? 'pos' : ''}">${sign}${m(p.amount)}</b><small>${new Date(p.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
-          ${p.manual ? `<button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button>` : ''}
+          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : k.group === 'ins' ? 'held' : k.cash > 0 ? 'pos' : ''}">${sign}${m(p.amount)}</b><small>${new Date(p.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}${enabled() && p.by ? ` · ${esc(p.by)}` : ''}</small></div>
+          ${p.manual && (isOwner() || p.byId === me?.id) ? `<button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button>` : ''}
         </div>`; }).join('')}</div>` : `<div class="empty">${icon('cash')}<p>مفيش حركات في ${per.label}.</p></div>`}
     </section>`;
     stagger(el);
@@ -159,11 +161,11 @@ export async function render(el) {
       } catch (err) { $('#me', box).textContent = err.message; }
     };
   });
-  $('#exp', el).addEventListener('click', async () => { const p = await entry('expense'); if (p) toast(`اتسجل مصروف ${m(p.amount)}`); });
-  $('#wd', el).addEventListener('click', async () => { const p = await entry('withdraw'); if (p) toast(`اتسجل ${KIND[p.kind].label} ${m(p.amount)}`); });
+  $('#exp', el)?.addEventListener('click', async () => { const p = await entry('expense'); if (p) toast(`اتسجل مصروف ${m(p.amount)}`); });
+  $('#wd', el)?.addEventListener('click', async () => { const p = await entry('withdraw'); if (p) toast(`اتسجل ${KIND[p.kind].label} ${m(p.amount)}`); });
 
   // ---------- عدّ الدرج ----------
-  $('#box', el).addEventListener('click', async () => {
+  $('#box', el)?.addEventListener('click', async () => {
     const B = balances(L.pays, s.methods);
     const r = await modal(`
       <h3 class="modal__t">${icon('cash')}عدّي الدرج</h3>

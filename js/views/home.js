@@ -4,6 +4,7 @@ import { db, onChange } from '../db.js';
 import { allBookings, isActive, isLate, pickupMissed, syncAll } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, rel } from '../dates.js';
+import { can, enabled, user } from '../auth.js';
 
 export const title = 'الرئيسية';
 
@@ -21,7 +22,9 @@ export async function render(el) {
     const noPhotos = all.filter((d) => !d.photos?.length && d.status !== 'sold').length;
     const dirty = await db.meta('siteDirty', false);
     const published = await db.meta('publishedAt', null);
-    const log = (await db.all('log')).sort((a, b) => b.at - a.at).slice(0, 6);
+    // الموظفة من غير صلاحية الفلوس بتشوف اللي عملته هي بس
+    const me = user();
+    const log = (await db.all('log')).filter((l) => !enabled() || can('money.view') || l.byId === me?.id).sort((a, b) => b.at - a.at).slice(0, 6);
     // مواعيد النهارده وبكرة
     const t = today(), t1 = addDays(t, 1);
     const books = (await allBookings()).filter(isActive);
@@ -36,8 +39,9 @@ export async function render(el) {
     el.innerHTML = `
     <div class="head">
       <div><h1>${greet()} 👋</h1><p>ده ملخص المحل النهارده، ${new Date().toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="head__acts"><a class="btn btn--gold" href="#/booking/new">${icon('calendar')}حجز جديد</a><a class="btn btn--ghost" href="#/dress/new">${icon('plus')}فستان جديد</a></div>
+      <div class="head__acts">${can('booking.create') ? `<a class="btn btn--gold" href="#/booking/new">${icon('calendar')}حجز جديد</a>` : ''}${can('dress.edit') ? `<a class="btn btn--ghost" href="#/dress/new">${icon('plus')}فستان جديد</a>` : ''}</div>
     </div>
+    ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي رقم سري ليكي وللموظفين، وحددي كل واحدة تشوف إيه. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">احمي البرنامج</span></a>`}
 
     <section class="card st agenda agenda--gold" style="margin-bottom:22px">
       <h2 class="sec">${icon('clock')}مواعيد النهارده وبكرة <small>${books.length} حجز شغال</small></h2>
@@ -60,29 +64,29 @@ export async function render(el) {
         <div class="legend">${STATUSES.map((x) => `<span><i class="bg-${x.tone}"></i>${x.label} <b>${by[x.id]}</b></span>`).join('')}</div>
       </section>
 
-      <section class="card st">
+      ${can('dress.cost') ? `<section class="card st">
         <h2 class="sec">قيمة المخزون <small>للأدمن بس</small></h2>
         <b style="font-family:var(--f-d);font-size:30px" data-money="${value}">${money(0, s.currency)}</b>
         <p class="hint" style="margin:6px 0 0">${priced < live.length ? `محسوبة من ${priced} فستان بس من ${live.length}. حطي تمن الشرا في باقي الفساتين عشان الرقم يبقى مظبوط.` : 'محسوبة بتمن الشرا لكل الفساتين اللي في المخزن.'}</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card st">
+      ${can('site.edit') ? `<section class="card st">
         <h2 class="sec">الموقع</h2>
         ${dirty
           ? `<div class="callout"><span>${icon('upload')}</span><div><b>في تعديلات لسه منزلتش على الموقع.</b><br>اتفضلي انشريها من شاشة الموقع عشان الزباين يشوفوها.</div></div>
              <a class="btn btn--dark" style="margin-top:12px" href="#/site">${icon('globe')}روحي لشاشة الموقع</a>`
           : `<p style="margin:0">${published ? `الموقع محدّث، آخر نشر ${new Date(published).toLocaleString('ar-EG-u-nu-latn')}.` : 'لسه منشرتيش من البرنامج. أول ما تحطي صور الفساتين الحقيقية انشريها من شاشة الموقع.'}</p>`}
         ${noPhotos ? `<p class="hint" style="margin-top:12px">${icon('camera')} ${noPhotos} فستان من غير صور حقيقية لسه.</p>` : ''}
-      </section>
+      </section>` : ''}
 
       <section class="card st">
-        <h2 class="sec">آخر حاجات حصلت</h2>
-        <div class="log">${log.length ? log.map((l) => `<div><span>${esc(l.text)}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
+        <h2 class="sec">${enabled() && !can('money.view') ? 'آخر حاجات عملتيها' : 'آخر حاجات حصلت'}</h2>
+        <div class="log">${log.length ? log.map((l) => `<div><span>${enabled() && l.by ? `<b>${esc(l.by)}</b> · ` : ''}${esc(l.text)}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
       </section>
     </div>`;
     stagger(el);
     el.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n));
-    const m = $('[data-money]', el); countUp(m, +m.dataset.money, { dur: 1200, fmt: (n) => money(Math.round(n), s.currency) });
+    const m = $('[data-money]', el); if (m) countUp(m, +m.dataset.money, { dur: 1200, fmt: (n) => money(Math.round(n), s.currency) });
   };
   el.addEventListener('click', (e) => {
     const w = e.target.closest('[data-wa]'); if (w) { loadCtx().then((c) => openWA(w.dataset.wa, w.dataset.b, c)); return; }

@@ -2,6 +2,7 @@ import { esc, icon, stagger, $, $$ } from '../ui.js';
 import { dresses, STATUSES, statusOf, settings } from '../store.js';
 import { db } from '../db.js';
 import { thumb } from '../images.js';
+import { can } from '../auth.js';
 import { dressSVG } from '../art.js';
 
 export const title = 'الفساتين';
@@ -17,7 +18,7 @@ export async function render(el) {
   el.innerHTML = `
   <div class="head">
     <div><h1>الفساتين</h1><p>${all.length} فستان في المخزن</p></div>
-    <div class="head__acts"><a class="btn btn--gold" href="#/dress/new">${icon('plus')}فستان جديد</a></div>
+    ${can('dress.edit') ? `<div class="head__acts"><a class="btn btn--gold" href="#/dress/new">${icon('plus')}فستان جديد</a></div>` : ''}
   </div>
   <div class="tools">
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="دوّري بالكود أو الاسم أو اللون" aria-label="بحث"></label>

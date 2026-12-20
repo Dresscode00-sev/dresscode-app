@@ -8,6 +8,7 @@ import {
 } from '../bookings.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
+import { can } from '../auth.js';
 
 export let title = 'حجز';
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : null; };
@@ -17,6 +18,7 @@ export async function render(el, params, { navigate }) {
   const isNew = params[1] === 'new';
   const b = isNew ? null : await db.get('bookings', params[1]);
   if (!isNew && !b) { el.innerHTML = `<div class="empty">${icon('calendar')}<p>الحجز ده مش موجود.</p><a class="btn btn--dark" href="#/bookings">ارجعي للحجوزات</a></div>`; return; }
+  if (q.get('edit') && !can('booking.edit')) { el.innerHTML = `<div class="empty deny">${icon('lock')}<h2>تعديل الحجز مش ليكي</h2><p>اطلبي من صاحبة المحل تعدّله، أو تديكي الصلاحية.</p><a class="btn btn--dark" href="#/booking/${b.id}">ارجعي للحجز</a></div>`; return; }
   if (isNew || q.get('edit')) return form(el, b, q, navigate);
   return detail(el, b, q, navigate);
 }
@@ -365,7 +367,7 @@ async function detail(el, b0, q, navigate) {
           <h2 class="sec">${icon('users')}العميلة</h2>
           <div class="who">
             <span class="who__av">${esc((c?.name || '؟').trim().charAt(0))}</span>
-            <div><b>${c ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : 'من غير اسم'}</b><a class="in--ltr" href="tel:+${c?.phone}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
+            <div><b>${c && can('customer.view') ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</b><a class="in--ltr" href="tel:+${c?.phone}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
             <a class="btn btn--ghost btn--sm btn--icon" href="tel:+${c?.phone}" aria-label="اتصلي">${icon('phone')}</a>
             <a class="btn btn--wa btn--sm btn--icon" href="${waLink(c?.phone || '', '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
           </div>
@@ -384,7 +386,7 @@ async function detail(el, b0, q, navigate) {
             ${m.debt ? `<div class="is-big is-due"><span>تعويض تلف لسه عليها</span><b>${$m(m.debt)}</b></div>` : ''}`}
           </div>
           ${pays.length ? `<details class="pays"><summary>كل الحركات (${pays.length})</summary><div class="pays__l">${pays.map((p) => `<div><span class="pays__k pays__k--${p.kind}">${PAY[p.kind]}</span><span>${esc(p.method || '')}${p.note ? ' · ' + esc(p.note) : ''}</span><b>${['ins_out', 'refund'].includes(p.kind) ? '−' : ''}${$m(p.amount)}</b><time>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</time></div>`).join('')}</div></details>` : ''}
-          ${b.status !== 'cancelled' ? `<button class="btn btn--ghost btn--sm" id="pay" style="margin-top:12px">${icon('plus')}سجّلي دفعة</button>` : ''}
+          ${b.status !== 'cancelled' && can('booking.pay') ? `<button class="btn btn--ghost btn--sm" id="pay" style="margin-top:12px">${icon('plus')}سجّلي دفعة</button>` : ''}
         </section>
 
         ${c?.phone && templatesFor(b, m).length ? `<section class="card st">
@@ -397,9 +399,12 @@ async function detail(el, b0, q, navigate) {
 
     <div class="savebar">
       <span class="savebar__msg">${b.status === 'reserved' ? (m.due ? `الباقي ${$m(m.due)}` : 'الإيجار خالص') : b.status === 'out' ? `يرجع ${rel(b.ret)}` : ''}</span>
-      ${b.status === 'reserved' ? `<button class="btn btn--ghost btn--sm" id="cancel" style="color:var(--bad)">الغي الحجز</button><a class="btn btn--ghost btn--sm" href="#/booking/${b.id}?edit=1">عدّلي</a><button class="btn btn--gold" id="deliver">${icon('upload')}سلّمي الفستان</button>` : ''}
-      ${b.status === 'out' ? `<button class="btn btn--gold" id="receive">${icon('download')}استلمي الفستان</button>` : ''}
-      ${b.status === 'returned' && m.debt ? `<button class="btn btn--gold" id="pay-debt">${icon('cash')}سجّلي دفعة التعويض</button>` : ''}
+      ${b.status === 'reserved' ? `
+        ${can('booking.cancel') ? `<button class="btn btn--ghost btn--sm" id="cancel" style="color:var(--bad)">الغي الحجز</button>` : ''}
+        ${can('booking.edit') ? `<a class="btn btn--ghost btn--sm" href="#/booking/${b.id}?edit=1">عدّلي</a>` : ''}
+        ${can('booking.handover') ? `<button class="btn btn--gold" id="deliver">${icon('upload')}سلّمي الفستان</button>` : ''}` : ''}
+      ${b.status === 'out' && can('booking.handover') ? `<button class="btn btn--gold" id="receive">${icon('download')}استلمي الفستان</button>` : ''}
+      ${b.status === 'returned' && m.debt && can('booking.pay') ? `<button class="btn btn--gold" id="pay-debt">${icon('cash')}سجّلي دفعة التعويض</button>` : ''}
     </div>`;
     stagger(el);
     return { d, c, pays, m };

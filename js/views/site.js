@@ -3,6 +3,8 @@ import { site, saveSite, normalizePhone, validPhone } from '../store.js';
 import { db } from '../db.js';
 import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
 import { processPhoto, urlFor } from '../images.js';
+import { getGithub, saveGithub, enabled } from '../auth.js';
+import { askPin } from '../lock.js';
 
 export const title = 'الموقع';
 
@@ -23,7 +25,8 @@ export async function render(el) {
   const s = await site();
   s.devices ||= { mobile: { texts: {}, sections: {}, style: {} }, desktop: { texts: {}, sections: {}, style: {} } };
   let dev = 'mobile';
-  const gh = await db.meta('github', { owner: 'Dresscode00-sev', repo: 'dresscode', branch: 'main', token: '' });
+  // مفتاح GitHub بيتحفظ متشفر لو الحماية متفعّلة
+  let gh = await getGithub();
   let timer;
   const autosave = () => {
     clearTimeout(timer);
@@ -241,7 +244,8 @@ export async function render(el) {
     box.innerHTML = `
       <h2 class="sec" style="margin:0">${icon('upload')}النشر على الموقع</h2>
       ${dirty ? `<div class="callout"><span>${icon('info')}</span><span>في تعديلات محفوظة على الجهاز ولسه الزباين مش شايفينها.</span></div>` : `<p style="margin:0">${at ? `آخر نشر: ${new Date(at).toLocaleString('ar-EG-u-nu-latn')}` : 'لسه منشرتيش من البرنامج.'}</p>`}
-      ${gh.token ? `
+      ${gh.locked ? `<div class="callout callout--dark"><span>${icon('lock')}</span><div><b>مفتاح GitHub متشفر.</b><br>اكتبي رقمك السري عشان تفتحيه وتنشري.</div><button class="btn btn--gold btn--sm" id="gh-un">${icon('key')}افتحي</button></div>`
+      : gh.token ? `
         <button class="btn btn--gold" id="pub"${dirty ? '' : ''}>${icon('upload')}انشري دلوقتي</button>
         <p class="hint" id="pub-step" style="margin:0"></p>
         <details><summary class="hint" style="cursor:pointer">إعدادات الربط</summary><div class="stack" style="gap:10px;margin-top:10px">${ghForm()}</div></details>`
@@ -257,7 +261,7 @@ export async function render(el) {
     $('#gh-save', box)?.addEventListener('click', async () => {
       gh.token = $('#gh-token', box).value.trim(); gh.owner = $('#gh-owner', box).value.trim(); gh.repo = $('#gh-repo', box).value.trim();
       const b = $('#gh-save', box); b.disabled = true; b.textContent = 'بجرّب المفتاح…';
-      try { await testConnection(gh); await db.setMeta('github', gh); toast('تمام، البرنامج اتربط بالموقع'); paintPublish(); }
+      try { await testConnection(gh); await saveGithub(gh); toast(enabled() ? 'تمام، البرنامج اتربط بالموقع والمفتاح اتحفظ متشفر' : 'تمام، البرنامج اتربط بالموقع'); paintPublish(); }
       catch (err) { toast(err.message, 'bad', 5000); b.disabled = false; b.textContent = 'اربطي'; }
     });
     $('#pub', box)?.addEventListener('click', async () => {
@@ -269,9 +273,10 @@ export async function render(el) {
       } catch (err) { toast(err.message || 'النشر موقف، جربي تاني', 'bad', 5000); b.disabled = false; $('#pub-step', box).textContent = ''; }
     });
     $('#dl', box).addEventListener('click', () => downloadData());
+    $('#gh-un', box)?.addEventListener('click', async () => { if (await askPin('عشان تفتحي مفتاح GitHub وتنشري')) { gh = await getGithub(); paintPublish(); } });
   }
   const ghForm = () => `
-    <div class="f"><label for="gh-token">المفتاح (Token)</label><input class="in in--ltr" id="gh-token" type="password" autocomplete="off" value="${esc(gh.token)}" placeholder="github_pat_…"><span class="hint">المفتاح بيتحفظ على الجهاز ده بس.</span></div>
+    <div class="f"><label for="gh-token">المفتاح (Token)</label><input class="in in--ltr" id="gh-token" type="password" autocomplete="off" value="${esc(gh.token)}" placeholder="github_pat_…"><span class="hint">${enabled() ? 'المفتاح بيتحفظ متشفر على الجهاز ده بس.' : 'المفتاح بيتحفظ على الجهاز ده بس.'}</span></div>
     <div class="fgrid"><div class="f"><label for="gh-owner">الحساب</label><input class="in in--ltr" id="gh-owner" value="${esc(gh.owner)}"></div><div class="f"><label for="gh-repo">المستودع</label><input class="in in--ltr" id="gh-repo" value="${esc(gh.repo)}"></div></div>
     <button class="btn btn--dark" id="gh-save" style="justify-self:start">اربطي</button>`;
   paintPublish();

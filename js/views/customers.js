@@ -6,6 +6,7 @@ import { waLink } from '../bookings.js';
 import { short } from '../dates.js';
 import { customerStats, segments, showPhone, initials, createCustomer, CAMPAIGN_IDEAS, fillCampaign, saveCampaign, campaigns, exportCSV } from '../customers.js';
 import { uid } from '../db.js';
+import { can } from '../auth.js';
 
 export const title = 'العملاء';
 const SITE_URL = 'https://dresscode00-sev.github.io/dresscode/';
@@ -21,8 +22,8 @@ export async function render(el, _p, { navigate }) {
   <div class="head">
     <div><h1>العملاء</h1><p id="sub">&nbsp;</p></div>
     <div class="head__acts">
-      <button class="btn btn--ghost" id="csv">${icon('download')}نزّلي القايمة</button>
-      <button class="btn btn--gold" id="add">${icon('plus')}عميلة جديدة</button>
+      ${can('customer.export') ? `<button class="btn btn--ghost" id="csv">${icon('download')}نزّلي القايمة</button>` : ''}
+      ${can('customer.edit') ? `<button class="btn btn--gold" id="add">${icon('plus')}عميلة جديدة</button>` : ''}
     </div>
   </div>
   <div class="kpis" id="kpis"></div>
@@ -68,7 +69,7 @@ export async function render(el, _p, { navigate }) {
   function paintCamp(list) {
     const reach = list.filter((x) => !x.c.noOffers && validPhone(x.c.phone || ''));
     const seg = SEG.find((x) => x.id === state.seg) || SEG[0];
-    $('#camp', el).innerHTML = all.length ? `
+    $('#camp', el).innerHTML = all.length && can('customer.campaign') ? `
       <div class="camp__ic">${icon('wa')}</div>
       <div class="camp__b"><b>ابعتي عرض لـ "${esc(seg.label)}"</b><small>${reach.length} عميلة هيوصلهم${list.length > reach.length ? ` · ${list.length - reach.length} مش عايزين عروض أو رقمهم ناقص` : ''}</small></div>
       <button class="btn btn--wa" id="go-camp"${reach.length ? '' : ' disabled'}>${icon('wa')}ابدئي الحملة</button>` : '';
@@ -111,9 +112,9 @@ export async function render(el, _p, { navigate }) {
     const b = e.target.closest('[data-s]'); if (!b) return;
     state.sort = b.dataset.s; $$('#sort button', el).forEach((x) => x.classList.toggle('is-on', x === b)); paintList();
   });
-  $('#csv', el).addEventListener('click', () => { const l = visible(); if (!l.length) { toast('مفيش حد في القايمة', 'bad'); return; } exportCSV(l); toast(`اتنزل ملف فيه ${l.length} عميلة`); });
+  $('#csv', el)?.addEventListener('click', () => { const l = visible(); if (!l.length) { toast('مفيش حد في القايمة', 'bad'); return; } exportCSV(l); toast(`اتنزل ملف فيه ${l.length} عميلة`); });
 
-  $('#add', el).addEventListener('click', async () => {
+  $('#add', el)?.addEventListener('click', async () => {
     const r = await modal(`<h3 class="modal__t">عميلة جديدة</h3>
       <div class="stack" style="gap:12px">
         <div class="f"><label for="nc-n">الاسم</label><input class="in" id="nc-n" autocomplete="off"></div>
