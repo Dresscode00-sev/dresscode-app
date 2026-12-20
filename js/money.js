@@ -1,0 +1,127 @@
+// الفلوس: كل الأرقام بتتحسب من الحركات، مفيش رقم متخزّن لوحده يبوظ.
+//
+// كل نوع حركة ليه 3 أثار:
+//   cash  الفلوس الحقيقية اللي دخلت أو خرجت (في الدرج أو الحساب)
+//   rev   دخل المحل (التأمين مش دخل، ده أمانة)
+//   ins   التأمينات اللي معانا للعملاء
+import { db, uid } from './db.js';
+import { log, money } from './store.js';
+import { PAY, summary, isActive } from './bookings.js';
+import { today, addDays, iso } from './dates.js';
+
+export const KIND = {
+  rent:     { cash: 1,  rev: 1,  ins: 0,  label: PAY.rent, group: 'in' },
+  sale:     { cash: 1,  rev: 1,  ins: 0,  label: PAY.sale, group: 'in' },
+  damage:   { cash: 1,  rev: 1,  ins: 0,  label: PAY.damage, group: 'in' },
+  deduct:   { cash: 0,  rev: 1,  ins: -1, label: PAY.deduct, group: 'in' },
+  refund:   { cash: -1, rev: -1, ins: 0,  label: PAY.refund, group: 'in' },
+  ins_in:   { cash: 1,  rev: 0,  ins: 1,  label: PAY.ins_in, group: 'ins' },
+  ins_out:  { cash: -1, rev: 0,  ins: -1, label: PAY.ins_out, group: 'ins' },
+  expense:  { cash: -1, rev: 0,  ins: 0,  label: 'مصروف', group: 'exp' },
+  withdraw: { cash: -1, rev: 0,  ins: 0,  label: 'سحب', group: 'box' },
+  deposit:  { cash: 1,  rev: 0,  ins: 0,  label: 'إيداع', group: 'box' },
+};
+export const MANUAL = ['expense', 'withdraw', 'deposit'];
+export const EXPENSE_CATS = ['تنظيف ودراي كلين', 'تصليح وخياطة', 'شرا فساتين', 'إيجار المحل', 'مرتبات', 'كهربا ونت ومية', 'إعلانات', 'حاجات تانية'];
+
+// الفترات: الأسبوع بيبدأ السبت زي المحل
+export function periods() {
+  const t = today(), d = new Date(t + 'T12:00:00');
+  const wkStart = addDays(t, -((d.getDay() + 1) % 7));
+  const mStart = t.slice(0, 8) + '01';
+  const pm = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+  const pmStart = iso(pm), pmEnd = addDays(mStart, -1);
+  return [
+    { id: 'today', label: 'النهارده', from: t, to: t },
+    { id: 'week', label: 'الأسبوع ده', from: wkStart, to: t },
+    { id: 'month', label: 'الشهر ده', from: mStart, to: t },
+    { id: 'last', label: 'الشهر اللي فات', from: pmStart, to: pmEnd },
+    { id: 'year', label: 'السنة دي', from: t.slice(0, 4) + '-01-01', to: t },
+    { id: 'all', label: 'من الأول', from: '0000-01-01', to: '9999-12-31' },
+  ];
+}
+export const dayOf = (p) => iso(new Date(p.at));
+
+export async function ledger() {
+  const [ps, bs, cs] = await Promise.all([db.all('payments'), db.all('bookings'), db.all('customers')]);
+  return { pays: ps.sort((a, b) => b.at - a.at), bookings: new Map(bs.map((b) => [b.id, b])), customers: new Map(cs.map((c) => [c.id, c])), bs };
+}
+
+// أرقام فترة: الدخل، المصاريف، الصافي، وتقسيم الدخل
+export function periodTotals(pays, from, to) {
+  const inP = pays.filter((p) => { const d = dayOf(p); return d >= from && d <= to; });
+  const by = {};
+  let rev = 0, exp = 0, cashIn = 0, cashOut = 0;
+  for (const p of inP) {
+    const k = KIND[p.kind]; if (!k) continue;
+    const a = Number(p.amount) || 0;
+    by[p.kind] = (by[p.kind] || 0) + a;
+    rev += k.rev * a;
+    if (p.kind === 'expense') exp += a;
+    if (k.cash > 0) cashIn += a; else if (k.cash < 0) cashOut += a;
+  }
+  return { list: inP, by, rev, exp, net: rev - exp, cashIn, cashOut };
+}
+
+// الأرصدة من أول ما بدأنا: فين الفلوس دلوقتي (كل طريقة دفع لوحدها) والتأمينات اللي معانا
+export function balances(pays, methods) {
+  const by = Object.fromEntries(methods.map((m) => [m, 0]));
+  let ins = 0;
+  for (const p of pays) {
+    const k = KIND[p.kind]; if (!k) continue;
+    const a = Number(p.amount) || 0;
+    ins += k.ins * a;
+    if (k.cash && p.method && p.method !== 'من التأمين') by[p.method] = (by[p.method] || 0) + k.cash * a;
+  }
+  return { by, ins };
+}
+
+// فلوس جاية: باقي الحجوزات الشغالة، والتعويضات اللي على العملاء
+export function receivables(bs, pays) {
+  const byB = new Map();
+  for (const p of pays) if (p.bookingId) (byB.get(p.bookingId) || byB.set(p.bookingId, []).get(p.bookingId)).push(p);
+  const due = [], debts = [];
+  for (const b of bs) {
+    if (b.status === 'cancelled') continue;
+    const m = summary(b, byB.get(b.id) || []);
+    if (isActive(b) && m.due > 0) due.push({ b, amount: m.due });
+    if (m.debt > 0) debts.push({ b, amount: m.debt });
+  }
+  due.sort((a, b) => (a.b.pickup < b.b.pickup ? -1 : 1));
+  return { due, debts, dueTotal: due.reduce((t, x) => t + x.amount, 0), debtTotal: debts.reduce((t, x) => t + x.amount, 0) };
+}
+
+export async function addManual({ kind, amount, method, category = '', note = '', day }) {
+  amount = Number(amount) || 0;
+  if (amount <= 0) throw new Error('اكتبي المبلغ');
+  // لو اختارتي يوم قديم، الحركة بتتسجل في اليوم ده (الضهر)
+  const at = day && day !== today() ? new Date(day + 'T12:00:00').getTime() : Date.now();
+  const p = { id: uid(), kind, amount, method, category, note, at, by: (await db.meta('user', {}))?.name || 'الأدمن', manual: true };
+  await db.put('payments', p);
+  await log('money', p.id, `${KIND[kind].label}${category ? ` (${category})` : ''} ${money(amount)}${note ? ` · ${note}` : ''}`);
+  return p;
+}
+export async function deleteManual(p) {
+  if (!p.manual) throw new Error('الحركة دي تبع حجز، اتعاملي معاها من صفحة الحجز');
+  await db.del('payments', p.id);
+  await log('money', p.id, `مسح ${KIND[p.kind].label} ${money(p.amount)}`);
+}
+
+// عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
+export async function saveCount({ method, expected, counted, note }) {
+  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note };
+  const all = await db.meta('drawerCounts', []);
+  all.unshift(rec);
+  await db.setMeta('drawerCounts', all.slice(0, 100));
+  await log('money', rec.id, `عدّ ${method}: المفروض ${money(expected)}، اتعدّ ${money(counted)}${rec.diff ? `، فرق ${money(rec.diff)}` : ''}`);
+  return rec;
+}
+export const drawerCounts = () => db.meta('drawerCounts', []);
+
+// قيمة المخزن: تمن الشرا لكل الفساتين اللي لسه عندنا
+export async function stockValue() {
+  const ds = (await db.all('dresses')).filter((d) => d.status !== 'sold');
+  const cost = ds.reduce((t, d) => t + (Number(d.cost) || 0), 0);
+  const sale = ds.reduce((t, d) => t + (d.forSale ? Number(d.salePrice) || 0 : 0), 0);
+  return { count: ds.length, cost, sale, missing: ds.filter((d) => !Number(d.cost)).length };
+}

@@ -2,10 +2,11 @@
 // المزامنة مع السحابة هتتضاف فوق الطبقة دي من غير ما الشاشات تتغير.
 
 const NAME = 'dresscode';
-const VERSION = 2;
-export const STORES = ['dresses', 'photos', 'customers', 'bookings', 'payments', 'log', 'meta'];
+const VERSION = 3;
+// idcards: صور البطايق لوحدها، عشان متتقريش مع أي حاجة تانية ومتطلعش على الموقع أبداً
+export const STORES = ['dresses', 'photos', 'customers', 'bookings', 'payments', 'log', 'meta', 'idcards'];
 // الفهارس: بتخلي البحث سريع. لو اتضاف فهرس جديد بيتعمل لوحده على الأجهزة القديمة من غير ما البيانات تضيع
-const INDEXES = { photos: ['dressId'], bookings: ['dressId', 'customerId'], payments: ['bookingId'], customers: ['phone'] };
+const INDEXES = { photos: ['dressId'], bookings: ['dressId', 'customerId'], payments: ['bookingId', 'customerId'], customers: ['phone'], idcards: ['customerId'] };
 
 let dbp;
 function open() {

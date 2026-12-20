@@ -3,16 +3,17 @@ import { $, icon, ripple, reduced } from './ui.js';
 import { boot } from './store.js';
 import { onChange } from './db.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const NAV = [
   { id: '', label: 'الرئيسية', icon: 'home', tab: true },
   { id: 'dresses', label: 'الفساتين', icon: 'dress', tab: true },
   { id: 'bookings', label: 'الحجوزات', icon: 'calendar', tab: true },
-  { id: 'customers', label: 'العملاء', icon: 'users', soon: true },
-  { id: 'money', label: 'الفلوس', icon: 'cash', soon: true },
-  { id: 'site', label: 'الموقع', icon: 'globe', tab: true },
-  { id: 'settings', label: 'الإعدادات', icon: 'gear', tab: true },
+  { id: 'customers', label: 'العملاء', icon: 'users', tab: true },
+  // على الموبايل دول تحت زرار "المزيد"
+  { id: 'money', label: 'الفلوس', icon: 'cash' },
+  { id: 'site', label: 'الموقع', icon: 'globe' },
+  { id: 'settings', label: 'الإعدادات', icon: 'gear' },
 ];
 
 const ROUTES = [
@@ -23,12 +24,28 @@ const ROUTES = [
   [/^settings$/, () => import('./views/settings.js')],
   [/^bookings$/, () => import('./views/bookings.js')],
   [/^booking\/(new|[\w-]+)$/, () => import('./views/booking.js')],
-  [/^(customers|money)$/, () => import('./views/soon.js')],
+  [/^customers$/, () => import('./views/customers.js')],
+  [/^customer\/([\w-]+)$/, () => import('./views/customer.js')],
+  [/^money$/, () => import('./views/money.js')],
 ];
 
+const link = (cls, n) => `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.soon && cls === 'navi' ? '<em>قريب</em>' : ''}</a>`;
 function navHTML(cls) {
-  return NAV.filter((n) => cls === 'navi' || n.tab).map((n) =>
-    `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span>${n.soon && cls === 'navi' ? '<em>قريب</em>' : ''}</a>`).join('');
+  if (cls === 'navi') return NAV.map((n) => link(cls, n)).join('');
+  const more = NAV.filter((n) => !n.tab);
+  return NAV.filter((n) => n.tab).map((n) => link(cls, n)).join('') +
+    `<button type="button" class="tab tab--more" id="more" aria-expanded="false" aria-controls="more-sheet" data-more="${more.map((n) => n.id).join(' ')}">${icon('grid')}<span>المزيد</span></button>
+    <div class="more" id="more-sheet" hidden>${more.map((n) => link('more__a', n)).join('')}</div>`;
+}
+
+// زرار المزيد على الموبايل: الفلوس والموقع والإعدادات
+function wireMore() {
+  const btn = $('#more'), sheet = $('#more-sheet');
+  const close = () => { if (sheet.hidden) return; sheet.classList.add('is-out'); btn.setAttribute('aria-expanded', 'false'); setTimeout(() => { sheet.hidden = true; sheet.classList.remove('is-out'); }, reduced() ? 0 : 180); };
+  btn.addEventListener('click', () => { if (sheet.hidden) { sheet.hidden = false; btn.setAttribute('aria-expanded', 'true'); sheet.querySelector('a')?.focus(); } else close(); });
+  sheet.addEventListener('click', (e) => { if (e.target.closest('a')) close(); });
+  document.addEventListener('pointerdown', (e) => { if (!sheet.hidden && !e.target.closest('#more, #more-sheet')) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
 let cleanup = null, token = 0;
@@ -41,8 +58,9 @@ async function route() {
   if (my !== token) return;
 
   const first = path.split('/')[0];
-  const top = first === 'dress' ? 'dresses' : first === 'booking' ? 'bookings' : first;
-  document.querySelectorAll('.navi, .tab').forEach((a) => a.classList.toggle('is-on', a.dataset.id === top));
+  const top = { dress: 'dresses', booking: 'bookings', customer: 'customers' }[first] || first;
+  document.querySelectorAll('.navi, .tab, .more__a').forEach((a) => a.classList.toggle('is-on', a.dataset.id === top));
+  $('#more')?.classList.toggle('is-on', $('#more').dataset.more.split(' ').includes(top));
   const swap = async () => {
     cleanup?.(); cleanup = null;
     // كل شاشة بتاخد حاوية جديدة، عشان أحداث الشاشة اللي فاتت متفضلش شغالة
@@ -65,6 +83,7 @@ export function navigate(to) { location.hash = '#/' + to; }
 async function start() {
   $('#side-nav').innerHTML = navHTML('navi');
   $('#tabbar').innerHTML = navHTML('tab');
+  wireMore();
   $('#ver').textContent = 'نسخة ' + VERSION;
   ripple(document.body);
   await boot();

@@ -1,7 +1,7 @@
 // النشر: البرنامج بيبني ملفات الموقع ويرفعها على GitHub في تعديل واحد.
 // الصور بتتسمّى ببصمة محتواها، فالصورة اللي اترفعت قبل كده مبتترفعش تاني.
 import { db } from './db.js';
-import { dresses, site } from './store.js';
+import { dresses, site, sortSizes } from './store.js';
 import { photosOf } from './images.js';
 import { isActive, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
@@ -16,7 +16,16 @@ async function b64(blob) {
   let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
-const textBlob = (obj) => new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json' });
+// تيك توك: بيقبل لينك الحساب أو اسمه بس (@dresscode) ويرجع لينك صحيح، أو فاضي لو الكلام مش حساب
+export function tiktokUrl(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  if (/^https:\/\/(www\.|vm\.|vt\.)?tiktok\.com\//i.test(v)) return v;
+  const h = v.replace(/^(https?:\/\/)?(www\.)?tiktok\.com\//i, '').replace(/^@/, '').split(/[/?#\s]/)[0];
+  return /^[\w.]{2,24}$/.test(h) ? `https://www.tiktok.com/@${h}` : '';
+}
+
+const textBlob =(obj) => new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json' });
 
 // الأيام المحجوزة بس (من الاستلام لحد آخر يوم تنظيف)، من غير أي اسم أو رقم عميلة.
 // الحجوزات اللي خلصت مبتطلعش، والفترات المتلاصقة بتتدمج عشان محدش يعرف عدد الحجوزات.
@@ -59,7 +68,7 @@ export async function build() {
       });
     }
     out.push({
-      code: d.code, name: d.name || '', type: d.type, sizes: d.sizes, color: d.color || '',
+      code: d.code, name: d.name || '', type: d.type, sizes: sortSizes(d.sizes || []), color: d.color || '',
       visible: true, forSale: !!d.forSale,
       price: d.rentPrice ?? null, salePrice: d.forSale ? d.salePrice ?? null : null,
       description: d.description || '',
@@ -67,7 +76,24 @@ export async function build() {
     });
   }
   files.push({ path: 'data/dresses.json', blob: textBlob({ note: 'الملف ده بيتعمل من البرنامج. الحجوزات تواريخ بس من غير بيانات عملاء.', updated: new Date().toISOString(), dresses: out }) });
-  files.push({ path: 'data/site.json', blob: textBlob(s) });
+
+  // صورة الإطار اللي في آخر الموقع: الموقع بياخد مساراتها بدل الرقم اللي جوه البرنامج
+  const pub = structuredClone(s);
+  pub.brand.visitImage = null;
+  const vp = s.brand.visitImage ? await db.meta('visitPhoto', null) : null;
+  if (vp) {
+    // الإطار صغير، فنسخة 1200 كفاية حتى على شاشات الموبايل الحادة
+    const all = Object.keys(vp.versions).map(Number).sort((a, b) => a - b);
+    const ws = all.filter((w) => w <= 1200).length ? all.filter((w) => w <= 1200) : [all[0]];
+    const paths = {};
+    for (const w of ws) {
+      const path = `assets/site/frame-${await hash(vp.versions[w])}-${w}.webp`;
+      paths[w] = path; files.push({ path, blob: vp.versions[w], image: true });
+    }
+    const big = ws.at(-1);
+    pub.brand.visitImage = { src: paths[big], srcset: ws.map((w) => `${paths[w]} ${w}w`).join(', '), w: big, h: Math.round(vp.h * big / vp.w) };
+  }
+  files.push({ path: 'data/site.json', blob: textBlob(pub) });
   return { files, count: out.length };
 }
 

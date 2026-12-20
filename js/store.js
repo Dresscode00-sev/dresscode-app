@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS = {
     { name: 'سواريه', prefix: 'E' },
     { name: 'خطوبة', prefix: 'S' },
   ],
-  sizes: ['34', '36', '38', '40', '42', '44', '46'],
+  sizes: ['S', 'M', 'L', 'XL'],
   currency: 'ج.م',
   cleanDays: 2,        // أيام التنظيف بعد رجوع الفستان، الفستان بيفضل مقفول فيها
   pickupBefore: 1,     // الاستلام بيبقى قبل المناسبة بيوم
@@ -36,8 +36,37 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+// ترتيب المقاسات زي ما بتتقال في المحل: S قبل M قبل L قبل XL، والأرقام بعدها بالترتيب
+const SIZE_RANK = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL', 'XXXL', '4XL', '5XL'];
+export function sizeRank(z) {
+  const v = String(z).trim().toUpperCase();
+  const i = SIZE_RANK.indexOf(v);
+  if (i >= 0) return i;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? 100 + n : 1000;
+}
+export const sortSizes = (arr) => [...arr].map(String).sort((a, b) => sizeRank(a) - sizeRank(b) || a.localeCompare(b, 'ar'));
+
+// نسخة 0.3: المقاسات بقت S / M / L / XL بدل الأرقام.
+// بتتغير بس لو المقاسات لسه زي ما البرنامج حطها أول مرة، والفساتين التجريبية بس هي اللي بتتحول.
+async function migrateSizes() {
+  if (await db.meta('sizesV2')) return;
+  const s = await db.meta('settings');
+  const OLD = ['34', '36', '38', '40', '42', '44', '46'];
+  if (s && JSON.stringify(s.sizes) === JSON.stringify(OLD)) { s.sizes = [...DEFAULT_SETTINGS.sizes]; await db.setMeta('settings', s); }
+  const map = { 34: 'S', 36: 'S', 38: 'M', 40: 'L', 42: 'XL', 44: 'XL', 46: 'XL' };
+  for (const d of await db.all('dresses')) {
+    if (!d.sample || !d.sizes?.some((z) => map[z])) continue;
+    d.sizes = sortSizes([...new Set(d.sizes.map((z) => map[z] || z))]);
+    await db.put('dresses', d);
+    await db.setMeta('siteDirty', true);
+  }
+  await db.setMeta('sizesV2', true);
+}
+
 export async function boot() {
-  if (await db.meta('seeded')) return;
+  if (await db.meta('seeded')) { await migrateSizes(); return; }
+  await db.setMeta('sizesV2', true);
   await db.setMeta('settings', DEFAULT_SETTINGS);
   await db.setMeta('site', SITE);
   const now = Date.now();
@@ -60,7 +89,13 @@ export async function settings() {
 }
 export const DEFAULT_TEMPLATES = DEFAULT_SETTINGS.templates;
 export const saveSettings = (s) => db.setMeta('settings', s);
-export const site = () => db.meta('site', SITE);
+// أي كلام أو إعداد جديد في الموقع بيتضاف للنسخة المحفوظة من غير ما يمسح تعديلاتك
+export async function site() {
+  const s = await db.meta('site', null) || structuredClone(SITE);
+  s.texts = { ...SITE.texts, ...s.texts };
+  s.brand = { ...SITE.brand, ...s.brand, social: { ...SITE.brand.social, ...(s.brand?.social || {}) } };
+  return s;
+}
 export async function saveSite(s) { await db.setMeta('site', s); await db.setMeta('siteDirty', true); }
 
 export async function dresses() {
