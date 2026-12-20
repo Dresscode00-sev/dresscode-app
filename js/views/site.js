@@ -1,0 +1,220 @@
+import { esc, icon, $, $$, toast, stagger } from '../ui.js';
+import { site, saveSite, normalizePhone, validPhone } from '../store.js';
+import { db } from '../db.js';
+import { publish, testConnection, downloadData } from '../publish.js';
+
+export const title = 'الموقع';
+
+const SITE_URL = 'https://dresscode00-sev.github.io/dresscode/';
+const LABELS = {
+  'hero.kicker': 'الجملة الصغيرة فوق العنوان', 'hero.title': 'العنوان الكبير', 'hero.text': 'الكلام تحت العنوان', 'hero.search': 'زرار البحث',
+  'dresses.kicker': 'فوق عنوان الفساتين', 'dresses.title': 'عنوان الفساتين', 'dresses.ask': 'زرار "اسألي على الفستان"', 'dresses.askOther': 'زرار "تاريخ تاني"', 'dresses.empty': 'لما مفيش فساتين',
+  'how.kicker': 'فوق "إزاي تحجزي"', 'how.title': 'عنوان "إزاي تحجزي"', 'how.1.title': 'الخطوة 1', 'how.1.text': 'شرح الخطوة 1', 'how.2.title': 'الخطوة 2', 'how.2.text': 'شرح الخطوة 2', 'how.3.title': 'الخطوة 3', 'how.3.text': 'شرح الخطوة 3',
+  'reviews.kicker': 'فوق الآراء', 'reviews.title': 'عنوان الآراء', 'visit.title': 'عنوان "زورينا"', 'visit.address': 'كلمة "العنوان"', 'visit.hours': 'كلمة "المواعيد"', 'visit.whatsapp': 'كلمة "واتساب"',
+  'nav.dresses': 'القايمة: الفساتين', 'nav.how': 'القايمة: إزاي تحجزي', 'nav.visit': 'القايمة: زورينا', 'nav.whatsapp': 'زرار الواتساب فوق', 'footer.rights': 'آخر الصفحة',
+};
+const GROUPS = [['الواجهة', 'hero.'], ['الفساتين', 'dresses.'], ['إزاي تحجزي', 'how.'], ['الآراء وزورينا', /^(reviews|visit)\./], ['القايمة وآخر الصفحة', /^(nav|footer)\./]];
+const SECTIONS = { hero: 'الواجهة (أول الصفحة)', dresses: 'الفساتين', how: 'إزاي تحجزي', reviews: 'آراء العرايس', visit: 'زورينا' };
+const DAYS = ['السبت', 'الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة'];
+
+export async function render(el) {
+  const s = await site();
+  s.devices ||= { mobile: { texts: {}, sections: {}, style: {} }, desktop: { texts: {}, sections: {}, style: {} } };
+  let dev = 'mobile';
+  const gh = await db.meta('github', { owner: 'Dresscode00-sev', repo: 'dresscode', branch: 'main', token: '' });
+  let timer;
+  const autosave = () => {
+    clearTimeout(timer);
+    $('#saved', el).innerHTML = '<span class="dirty-dot"></span>بحفظ…';
+    timer = setTimeout(async () => { await saveSite(s); $('#saved', el).innerHTML = `${icon('check')}اتحفظ على الجهاز، لسه متنشرش`; paintPublish(); }, 500);
+  };
+
+  el.innerHTML = `
+  <div class="head">
+    <div><h1>الموقع</h1><p>أي حاجة تعدّليها هنا بتتحفظ على طول، وبتظهر للزباين لما تدوسي "انشري".</p></div>
+    <div class="head__acts"><a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a><button type="button" class="btn btn--gold" id="go-pub">${icon('upload')}انشري</button></div>
+  </div>
+  <p class="hint" id="saved" style="margin:-10px 0 16px;display:flex;gap:6px;align-items:center"></p>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));align-items:start">
+    <section class="card st stack" style="gap:14px">
+      <h2 class="sec" style="margin:0">${icon('wa')}التواصل وبيانات المحل</h2>
+      <div class="f"><label for="wa">رقم الواتساب <span class="hint" id="wa-ok"></span></label>
+        <div style="display:flex;gap:8px"><input class="in in--ltr" id="wa" inputmode="tel" placeholder="01xxxxxxxxx" value="${esc(s.brand.whatsapp)}"><a class="btn btn--wa btn--icon" id="wa-test" target="_blank" rel="noopener" title="جربي الرقم">${icon('wa')}</a></div>
+        <span class="hint">كل زراير "اسألي على الفستان" في الموقع بتفتح محادثة على الرقم ده ومعاها كود الفستان.</span></div>
+      <div class="f"><label for="phone">رقم التليفون <span class="hint">اختياري</span></label><input class="in in--ltr" id="phone" inputmode="tel" value="${esc(s.brand.phone)}"></div>
+      <div class="f"><label for="address">العنوان</label><textarea class="in" id="address" rows="2" placeholder="مثلاً: 12 شارع … ، المعادي، القاهرة">${esc(s.brand.address.startsWith('[') ? '' : s.brand.address)}</textarea></div>
+      <div class="f"><label for="map">لينك الخريطة <span class="hint">من جوجل ماب: شارك ← انسخي اللينك</span></label><input class="in in--ltr" id="map" value="${esc(s.brand.mapUrl)}" placeholder="https://maps.app.goo.gl/…"></div>
+      <div class="f"><span class="lbl">مواعيد الشغل</span>
+        <div class="fgrid" style="grid-template-columns:1fr 1fr">
+          <select class="in" id="h-from">${DAYS.map((d) => `<option>${d}</option>`).join('')}</select>
+          <select class="in" id="h-to">${DAYS.map((d, i) => `<option${i === 5 ? ' selected' : ''}>${d}</option>`).join('')}</select>
+          <input class="in" type="time" id="h-open" value="12:00"><input class="in" type="time" id="h-close" value="22:00">
+        </div>
+        <button type="button" class="btn btn--ghost btn--sm" id="h-make" style="justify-self:start;margin-top:4px">${icon('clock')}اكتبيلي المواعيد</button>
+        <textarea class="in" id="hours" rows="2" placeholder="من السبت للخميس، من 12 الضهر لـ 10 بالليل">${esc(s.brand.hours.startsWith('[') ? '' : s.brand.hours)}</textarea></div>
+      <div class="fgrid">
+        <div class="f"><label for="fb">فيسبوك</label><input class="in in--ltr" id="fb" value="${esc(s.brand.social?.facebook)}" placeholder="لينك الصفحة"></div>
+        <div class="f"><label for="ig">إنستجرام</label><input class="in in--ltr" id="ig" value="${esc(s.brand.social?.instagram)}" placeholder="لينك الحساب"></div>
+        <div class="f"><label for="tt">تيك توك</label><input class="in in--ltr" id="tt" value="${esc(s.brand.social?.tiktok)}"></div>
+      </div>
+    </section>
+
+    <section class="card st stack" style="gap:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <h2 class="sec" style="margin:0">الشكل والكلام</h2>
+        <div class="seg" id="dev"><button type="button" data-d="mobile" class="is-on">${icon('phone')}الموبايل</button><button type="button" data-d="desktop">${icon('desktop')}الكمبيوتر</button></div>
+      </div>
+      <div class="callout"><span>${icon('info')}</span><span id="dev-note"></span></div>
+      <div id="devbox" class="stack" style="gap:14px"></div>
+    </section>
+
+    <section class="card st stack" style="gap:12px">
+      <h2 class="sec" style="margin:0">شريط العروض</h2>
+      <label class="toggle"><span><b>اعرضي شريط العروض</b><small>بيظهر فوق خالص في الموقع، ويختفي لوحده بعد آخر يوم</small></span><span class="sw"><input type="checkbox" id="promo-on"${s.promo.visible ? ' checked' : ''}><i></i></span></label>
+      <div class="f"><label for="promo-text">كلام العرض</label><input class="in" id="promo-text" value="${esc(s.promo.text)}"></div>
+      <div class="fgrid"><div class="f"><label for="promo-from">من</label><input class="in" type="date" id="promo-from" value="${esc(s.promo.from)}"></div><div class="f"><label for="promo-to">لحد</label><input class="in" type="date" id="promo-to" value="${esc(s.promo.to)}"></div></div>
+      <label class="toggle"><span><b>اعرضي الأسعار على الموقع</b><small>سعر الإيجار جنب كل فستان</small></span><span class="sw"><input type="checkbox" id="prices"${s.settings.showPrices ? ' checked' : ''}><i></i></span></label>
+      <label class="toggle"><span><b>ستارة الافتتاح</b><small>أنيميشن الستارة أول ما الموقع يفتح</small></span><span class="sw"><input type="checkbox" id="curtain"${s.settings.introCurtain ? ' checked' : ''}><i></i></span></label>
+      <label class="toggle"><span><b>اللمعة الدهبي</b><small>النجوم الصغيرة اللي بتتحرك في أول الصفحة</small></span><span class="sw"><input type="checkbox" id="sparkles"${s.settings.sparkles ? ' checked' : ''}><i></i></span></label>
+    </section>
+
+    <section class="card st stack" style="gap:12px" id="publish"></section>
+  </div>`;
+  stagger(el);
+  $('#go-pub', el).addEventListener('click', () => $('#publish', el).scrollIntoView({ behavior: 'smooth', block: 'start' }));
+
+  // ---------- التواصل ----------
+  const waCheck = () => {
+    const p = normalizePhone($('#wa', el).value);
+    const ok = !p || validPhone(p);
+    $('#wa', el).classList.toggle('is-bad', !ok);
+    $('#wa-ok', el).textContent = !p ? 'لسه متحطش' : ok ? 'تمام ✓' : 'الرقم ناقص أو غلط';
+    $('#wa-test', el).href = ok && p ? `https://wa.me/${p}?text=${encodeURIComponent('تجربة من برنامج Dress Code')}` : '#';
+    return ok ? p : null;
+  };
+  waCheck();
+  $('#wa', el).addEventListener('input', () => { const p = waCheck(); if (p !== null) { s.brand.whatsapp = p; autosave(); } });
+  const field = (id, fn) => $('#' + id, el).addEventListener('input', (e) => { fn(e.target.value.trim()); autosave(); });
+  field('phone', (v) => (s.brand.phone = v));
+  field('address', (v) => (s.brand.address = v));
+  field('map', (v) => (s.brand.mapUrl = v));
+  field('hours', (v) => (s.brand.hours = v));
+  s.brand.social ||= {};
+  field('fb', (v) => (s.brand.social.facebook = v)); field('ig', (v) => (s.brand.social.instagram = v)); field('tt', (v) => (s.brand.social.tiktok = v));
+  const t12 = (v) => { let [h, m] = v.split(':').map(Number); const part = h < 12 ? (h < 5 ? 'بالليل' : 'الصبح') : h < 16 ? 'الضهر' : h < 19 ? 'العصر' : 'بالليل'; h = h % 12 || 12; return `${h}${m ? ':' + String(m).padStart(2, '0') : ''} ${part}`; };
+  $('#h-make', el).addEventListener('click', () => {
+    const f = $('#h-from', el).value, t = $('#h-to', el).value;
+    const text = `${f === t ? `يوم ${f}` : `من ${f} لـ ${t}`}، من ${t12($('#h-open', el).value)} لـ ${t12($('#h-close', el).value)}`;
+    $('#hours', el).value = text; s.brand.hours = text; autosave();
+  });
+
+  // ---------- الموبايل والكمبيوتر ----------
+  function paintDev() {
+    const D = s.devices[dev];
+    D.texts ||= {}; D.sections ||= {}; D.style ||= {};
+    const other = dev === 'mobile' ? 'الكمبيوتر' : 'الموبايل';
+    $('#dev-note', el).textContent = `إنتي بتعدّلي شكل الموقع على ${dev === 'mobile' ? 'الموبايل' : 'الكمبيوتر'}. الكلام المشترك بيتغير على الجهازين، ولو عايزة جملة مختلفة على ${dev === 'mobile' ? 'الموبايل' : 'الكمبيوتر'} بس دوسي "خليها مختلفة هنا" ومش هتأثر على ${other}.`;
+    const st = D.style;
+    const order = s.sections.map((x) => x.id);
+    $('#devbox', el).innerHTML = `
+      <div class="fgrid">
+        <div class="f"><label for="st-title">حجم العنوان الكبير <span class="hint" id="st-title-v">${st.heroTitle || (dev === 'mobile' ? 44 : 86)}</span></label><input type="range" id="st-title" min="${dev === 'mobile' ? 30 : 50}" max="${dev === 'mobile' ? 60 : 110}" value="${st.heroTitle || (dev === 'mobile' ? 44 : 86)}"></div>
+        <div class="f"><label for="st-text">حجم الكلام تحت العنوان <span class="hint" id="st-text-v">${st.heroText || (dev === 'mobile' ? 17 : 19)}</span></label><input type="range" id="st-text" min="14" max="24" value="${st.heroText || (dev === 'mobile' ? 17 : 19)}"></div>
+        <div class="f f--full"><span class="lbl">الفساتين جنب بعض</span><div class="sopts" id="st-cards">${(dev === 'mobile' ? [1, 2] : [3, 4, 5]).map((n) => `<label class="sopt"><input type="radio" name="cards" value="${n}"${(st.cardsPerRow || (dev === 'mobile' ? 2 : 4)) === n ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
+      </div>
+      <label class="toggle"><span><b>صورة الفستان في أول الصفحة</b><small>الفستان اللي جوه القوس</small></span><span class="sw"><input type="checkbox" id="st-art"${st.heroArt !== false ? ' checked' : ''}><i></i></span></label>
+      ${dev === 'mobile' ? `<label class="toggle"><span><b>شريط الزراير تحت</b><small>"اختاري تاريخك" و"واتساب" ثابتين تحت الشاشة</small></span><span class="sw"><input type="checkbox" id="st-bar"${st.bottomBar !== false ? ' checked' : ''}><i></i></span></label>` : ''}
+      <div><h3 class="sec" style="font-size:16px">الأقسام على ${dev === 'mobile' ? 'الموبايل' : 'الكمبيوتر'}</h3>
+        <div class="sec-list">${order.map((id) => { const base = s.sections.find((x) => x.id === id); const on = D.sections[id] ?? base.visible;
+          return `<div class="sec-item"><b>${SECTIONS[id] || id}</b><span class="pill ${on ? 't-ok' : 't-mute'}">${on ? 'ظاهر' : 'مخفي'}</span><span class="sw"><input type="checkbox" data-sec="${id}"${on ? ' checked' : ''} aria-label="${SECTIONS[id]}"><i></i></span></div>`; }).join('')}</div></div>
+      <div><h3 class="sec" style="font-size:16px">الكلام</h3>
+        ${GROUPS.map(([name, m]) => { const keys = Object.keys(s.texts).filter((k) => (typeof m === 'string' ? k.startsWith(m) : m.test(k)));
+          return `<details class="card" style="padding:12px 14px;margin-bottom:8px;box-shadow:none"><summary style="cursor:pointer;font-weight:700">${name} <span class="hint">(${keys.length})</span></summary><div class="rows" style="margin-top:12px">${keys.map((k) => {
+            const own = k in D.texts, v = own ? D.texts[k] : s.texts[k], long = v.length > 40;
+            return `<div class="trow"><div><div class="trow__k">${LABELS[k] || k}${own ? `<span class="ovr">مختلف على ${dev === 'mobile' ? 'الموبايل' : 'الكمبيوتر'}</span>` : ''}</div>
+              ${long ? `<textarea class="in" data-k="${k}" rows="2">${esc(v)}</textarea>` : `<input class="in" data-k="${k}" value="${esc(v)}">`}</div>
+              <button type="button" class="btn btn--ghost btn--sm" data-own="${k}" title="">${own ? 'رجّعيها مشتركة' : 'خليها مختلفة هنا'}</button></div>`; }).join('')}</div></details>`; }).join('')}
+      </div>`;
+  }
+  paintDev();
+  $('#dev', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    dev = b.dataset.d; $$('#dev button', el).forEach((x) => x.classList.toggle('is-on', x === b));
+    const box = $('#devbox', el); box.style.animation = 'none'; void box.offsetWidth; box.style.animation = 'viewIn .4s var(--ease) both';
+    paintDev();
+  });
+  $('#devbox', el).addEventListener('input', (e) => {
+    const D = s.devices[dev], t = e.target;
+    if (t.dataset.k) { if (t.dataset.k in D.texts) D.texts[t.dataset.k] = t.value; else s.texts[t.dataset.k] = t.value; }
+    if (t.id === 'st-title') { D.style.heroTitle = +t.value; $('#st-title-v', el).textContent = t.value; }
+    if (t.id === 'st-text') { D.style.heroText = +t.value; $('#st-text-v', el).textContent = t.value; }
+    autosave();
+  });
+  $('#devbox', el).addEventListener('change', (e) => {
+    const D = s.devices[dev], t = e.target;
+    if (t.name === 'cards') D.style.cardsPerRow = +t.value;
+    if (t.id === 'st-art') D.style.heroArt = t.checked;
+    if (t.id === 'st-bar') D.style.bottomBar = t.checked;
+    if (t.dataset.sec) { D.sections[t.dataset.sec] = t.checked; const pill = t.closest('.sec-item').querySelector('.pill'); pill.className = `pill ${t.checked ? 't-ok' : 't-mute'}`; pill.textContent = t.checked ? 'ظاهر' : 'مخفي'; }
+    autosave();
+  });
+  $('#devbox', el).addEventListener('click', (e) => {
+    const k = e.target.closest('[data-own]')?.dataset.own; if (!k) return;
+    const D = s.devices[dev];
+    if (k in D.texts) delete D.texts[k]; else D.texts[k] = s.texts[k];
+    const open = [...$$('details', el)].map((d) => d.open);
+    paintDev(); $$('details', el).forEach((d, i) => (d.open = open[i]));
+    autosave();
+  });
+
+  // ---------- العروض والإعدادات ----------
+  $('#promo-on', el).addEventListener('change', (e) => { s.promo.visible = e.target.checked; autosave(); });
+  field('promo-text', (v) => (s.promo.text = v));
+  $('#promo-from', el).addEventListener('change', (e) => { s.promo.from = e.target.value; autosave(); });
+  $('#promo-to', el).addEventListener('change', (e) => { s.promo.to = e.target.value; autosave(); });
+  [['prices', 'showPrices'], ['curtain', 'introCurtain'], ['sparkles', 'sparkles']].forEach(([id, k]) => $('#' + id, el).addEventListener('change', (e) => { s.settings[k] = e.target.checked; autosave(); }));
+
+  // ---------- النشر ----------
+  async function paintPublish() {
+    const dirty = await db.meta('siteDirty', false), at = await db.meta('publishedAt', null);
+    const box = $('#publish', el);
+    box.innerHTML = `
+      <h2 class="sec" style="margin:0">${icon('upload')}النشر على الموقع</h2>
+      ${dirty ? `<div class="callout"><span>${icon('info')}</span><span>في تعديلات محفوظة على الجهاز ولسه الزباين مش شايفينها.</span></div>` : `<p style="margin:0">${at ? `آخر نشر: ${new Date(at).toLocaleString('ar-EG-u-nu-latn')}` : 'لسه منشرتيش من البرنامج.'}</p>`}
+      ${gh.token ? `
+        <button class="btn btn--gold" id="pub"${dirty ? '' : ''}>${icon('upload')}انشري دلوقتي</button>
+        <p class="hint" id="pub-step" style="margin:0"></p>
+        <details><summary class="hint" style="cursor:pointer">إعدادات الربط</summary><div class="stack" style="gap:10px;margin-top:10px">${ghForm()}</div></details>`
+      : `<div class="callout callout--dark"><span>${icon('info')}</span><div><b>محتاجين نربط البرنامج بالموقع مرة واحدة بس.</b>
+          <ol class="steps">
+            <li>افتحي <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" style="color:var(--gold2)">صفحة المفاتيح في GitHub</a> وإنتي داخلة بحساب Dresscode00-sev.</li>
+            <li>اكتبي أي اسم، واختاري مدة سنة.</li>
+            <li>في Repository access اختاري "Only select repositories" وبعدين dresscode.</li>
+            <li>في Permissions، افتحي Contents وخليها <b>Read and write</b>.</li>
+            <li>دوسي Generate token وانسخي المفتاح وحطيه هنا.</li>
+          </ol></div></div>${ghForm()}`}
+      <button class="btn btn--ghost btn--sm" id="dl" style="justify-self:start">${icon('download')}نزّلي ملفات البيانات بس</button>`;
+    $('#gh-save', box)?.addEventListener('click', async () => {
+      gh.token = $('#gh-token', box).value.trim(); gh.owner = $('#gh-owner', box).value.trim(); gh.repo = $('#gh-repo', box).value.trim();
+      const b = $('#gh-save', box); b.disabled = true; b.textContent = 'بجرّب المفتاح…';
+      try { await testConnection(gh); await db.setMeta('github', gh); toast('تمام، البرنامج اتربط بالموقع'); paintPublish(); }
+      catch (err) { toast(err.message, 'bad', 5000); b.disabled = false; b.textContent = 'اربطي'; }
+    });
+    $('#pub', box)?.addEventListener('click', async () => {
+      const b = $('#pub', box); b.disabled = true;
+      try {
+        const r = await publish(gh, (step) => { $('#pub-step', box).textContent = step + '…'; });
+        toast(`اتنشر ${r.count} فستان${r.images ? ` و${r.images} صورة` : ''}. الموقع بيتحدّث خلال دقيقة.`, 'ok', 5000);
+        paintPublish();
+      } catch (err) { toast(err.message || 'النشر موقف، جربي تاني', 'bad', 5000); b.disabled = false; $('#pub-step', box).textContent = ''; }
+    });
+    $('#dl', box).addEventListener('click', () => downloadData());
+  }
+  const ghForm = () => `
+    <div class="f"><label for="gh-token">المفتاح (Token)</label><input class="in in--ltr" id="gh-token" type="password" autocomplete="off" value="${esc(gh.token)}" placeholder="github_pat_…"><span class="hint">المفتاح بيتحفظ على الجهاز ده بس.</span></div>
+    <div class="fgrid"><div class="f"><label for="gh-owner">الحساب</label><input class="in in--ltr" id="gh-owner" value="${esc(gh.owner)}"></div><div class="f"><label for="gh-repo">المستودع</label><input class="in in--ltr" id="gh-repo" value="${esc(gh.repo)}"></div></div>
+    <button class="btn btn--dark" id="gh-save" style="justify-self:start">اربطي</button>`;
+  paintPublish();
+  $('#saved', el).innerHTML = (await db.meta('siteDirty', false)) ? 'في تعديلات لسه متنشرتش' : '';
+}
