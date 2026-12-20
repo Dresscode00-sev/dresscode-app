@@ -1,0 +1,159 @@
+// عميلة واحدة: بياناتها، صورة البطاقة (محمية)، حجوزاتها وفلوسها.
+import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp } from '../ui.js';
+import { db, onChange } from '../db.js';
+import { settings, money, normalizePhone, validPhone } from '../store.js';
+import { PAY, waLink } from '../bookings.js';
+import { loadCtx, rowHTML, openWA } from '../bookui.js';
+import { customerStats, showPhone, initials, saveCustomer, phoneTaken, deleteCustomer, saveIdCard, idCards, deleteIdCard, logIdView, TAG_SUGGEST } from '../customers.js';
+import { urlFor } from '../images.js';
+import { hue } from './customers.js';
+
+export let title = 'عميلة';
+
+export async function render(el, params, { navigate }) {
+  const s = await settings();
+  let c = await db.get('customers', params[1]);
+  if (!c) { el.innerHTML = `<div class="empty">${icon('users')}<p>العميلة دي مش موجودة.</p><a class="btn btn--dark" href="#/customers">ارجعي للعملاء</a></div>`; return; }
+  title = c.name || 'عميلة';
+  c.tags ||= [];
+  const m = (n) => money(n, s.currency);
+  let x, ctx, cards, pays, shown = new Set();
+
+  async function load() {
+    c = await db.get('customers', c.id) || c; c.tags ||= [];
+    x = (await customerStats()).get(c.id);
+    ctx = await loadCtx();
+    cards = await idCards(c.id);
+    pays = (await db.byIndex('payments', 'customerId', c.id)).sort((a, b) => b.at - a.at);
+  }
+
+  function paint() {
+    el.innerHTML = `
+    <a class="crumb" href="#/customers">${icon('back')}العملاء</a>
+    <div class="chead st">
+      <span class="ava ava--lg" style="--h:${hue(c.id)}">${esc(initials(c.name))}</span>
+      <div class="chead__b">
+        <h1>${esc(c.name || 'من غير اسم')}</h1>
+        <p><a class="in--ltr" href="tel:+${esc(c.phone)}">${esc(showPhone(c.phone))}</a>${c.phone2 ? ` · <a class="in--ltr" href="tel:${esc(c.phone2)}">${esc(c.phone2)}</a>` : ''} · معانا من ${new Date(c.createdAt || Date.now()).toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' })}</p>
+        <div class="chips">${c.tags.map((t) => `<span class="pill ${t === 'VIP' ? 't-gold' : 't-mute'}">${esc(t)}</span>`).join('')}${c.noOffers ? '<span class="pill t-mute">مش عايزة عروض</span>' : ''}</div>
+      </div>
+      <div class="chead__acts">
+        <a class="btn btn--ghost btn--icon" href="tel:+${esc(c.phone)}" aria-label="اتصلي">${icon('phone')}</a>
+        <a class="btn btn--wa btn--icon" href="${waLink(c.phone, '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
+        <a class="btn btn--gold" href="#/booking/new?customer=${c.id}">${icon('plus')}حجز جديد ليها</a>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi st"><span>${icon('calendar')}الحجوزات</span><b data-n="${x.count}">0</b><small>${x.active ? `${x.active} شغال دلوقتي` : x.last ? `آخر مناسبة ${new Date(x.last + 'T12:00').toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'لسه محجزتش'}</small></div>
+      <div class="kpi st"><span>${icon('cash')}اتعاملت بـ</span><b data-n="${x.spent}" data-money>0</b><small>إيجار وبيع وتعويضات</small></div>
+      <div class="kpi st"><span>${icon('target')}تأمين معانا</span><b data-n="${x.insHeld}" data-money>0</b><small>أمانة بترجع لها</small></div>
+      <div class="kpi ${x.debt || x.due ? 'kpi--bad' : 'kpi--dark'} st"><span>${icon('alert')}عليها</span><b data-n="${x.debt + x.due}" data-money>0</b><small>${x.debt ? `تعويض ${m(x.debt)}` : ''}${x.debt && x.due ? ' + ' : ''}${x.due ? `باقي حجز ${m(x.due)}` : ''}${!x.debt && !x.due ? 'مفيش' : ''}</small></div>
+    </div>
+
+    <div class="form">
+      <div class="stack">
+        <section class="card st">
+          <h2 class="sec">${icon('calendar')}الحجوزات <small>${x.bookings.length}</small></h2>
+          <div class="rows">${x.bookings.length ? x.bookings.map((b) => rowHTML(b, ctx, { wa: b.status === 'reserved' ? 'pickup' : b.status === 'out' ? 'return' : '' })).join('') : '<p class="hint">لسه مفيش حجوزات.</p>'}</div>
+        </section>
+        <section class="card st">
+          <h2 class="sec">${icon('cash')}الفلوس <small>${pays.length} حركة</small></h2>
+          ${pays.length ? `<div class="plist">${pays.map((p) => { const b = x.bookings.find((y) => y.id === p.bookingId); const out = ['ins_out', 'refund'].includes(p.kind);
+            return `<div class="prow"><span class="prow__k">${PAY[p.kind] || p.kind}${b ? ` · <a href="#/booking/${b.id}">حجز ${b.no}</a>` : ''}</span><span class="hint">${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })} · ${esc(p.method || '')}</span><b class="${out ? 'neg' : ['ins_in', 'deduct'].includes(p.kind) ? 'held' : 'pos'}">${out ? '−' : p.kind === 'deduct' ? '' : '+'}${m(p.amount)}</b></div>`; }).join('')}</div>` : '<p class="hint">مفيش فلوس اتسجلت لسه.</p>'}
+        </section>
+      </div>
+
+      <div class="stack">
+        <section class="card st idcard">
+          <h2 class="sec">${icon('eyeOff')}صورة البطاقة <small>محمية</small></h2>
+          <p class="hint" style="margin:0 0 12px">على الجهاز ده بس، ومبتطلعش على الموقع أبداً. بتبان مطموسة، ودوسي عليها عشان تتفتح، وكل مرة بتتفتح بتتسجل.</p>
+          <div class="idg">${['front', 'back'].map((side) => { const k = cards.find((y) => y.side === side);
+            return `<div class="idc${k ? ' has' : ''}${shown.has(side) ? ' is-shown' : ''}" data-side="${side}">
+              ${k ? `<button type="button" class="idc__img" data-show="${side}" aria-label="افتحي صورة ${side === 'front' ? 'الوش' : 'الضهر'}"><img src="${urlFor(k.blob)}" alt=""><span>${icon('eye')}دوسي عشان تشوفي</span></button>
+                <div class="idc__acts"><label class="btn btn--ghost btn--sm">${icon('camera')}غيّري<input type="file" accept="image/*" capture="environment" data-up="${side}" hidden></label><button type="button" class="btn btn--ghost btn--sm btn--icon" data-del="${k.id}" aria-label="امسحي">${icon('trash')}</button></div>`
+              : `<label class="idc__add">${icon('camera')}<b>${side === 'front' ? 'وش البطاقة' : 'ضهر البطاقة'}</b><small>صوّري أو اختاري صورة</small><input type="file" accept="image/*" capture="environment" data-up="${side}" hidden></label>`}
+            </div>`; }).join('')}</div>
+        </section>
+
+        <section class="card st">
+          <h2 class="sec">${icon('users')}البيانات</h2>
+          <div class="fgrid">
+            <div class="f"><label for="c-name">الاسم</label><input class="in" id="c-name" data-f="name" value="${esc(c.name)}"></div>
+            <div class="f"><label for="c-phone">الموبايل <span class="hint" id="c-ph"></span></label><input class="in in--ltr" id="c-phone" data-f="phone" type="tel" inputmode="tel" value="${esc(showPhone(c.phone))}"></div>
+            <div class="f"><label for="c-phone2">رقم تاني <span class="hint">اختياري</span></label><input class="in in--ltr" id="c-phone2" data-f="phone2" type="tel" inputmode="tel" value="${esc(c.phone2 || '')}"></div>
+            <div class="f"><label for="c-area">المنطقة</label><input class="in" id="c-area" data-f="area" value="${esc(c.area || '')}" placeholder="المعادي، مدينة نصر…"></div>
+            <div class="f f--full"><label for="c-notes">ملاحظات</label><textarea class="in" id="c-notes" data-f="notes" rows="2" placeholder="مقاسها، ذوقها، أي حاجة تفتكريها">${esc(c.notes || '')}</textarea></div>
+          </div>
+          <span class="lbl hint" style="display:block;margin:12px 0 6px">تاجات</span>
+          <div class="chips" id="tags">${[...new Set([...TAG_SUGGEST, ...c.tags])].map((t) => `<button type="button" class="chip${c.tags.includes(t) ? ' is-on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" id="tag-new">+ تاج</button></div>
+          <label class="toggle" style="margin-top:14px"><span><b>مش عايزة عروض</b><small>مش هتظهر في حملات الواتساب</small></span><span class="sw"><input type="checkbox" id="c-no"${c.noOffers ? ' checked' : ''}><i></i></span></label>
+          <p class="hint" id="c-saved" style="margin:10px 0 0;min-height:1.4em"></p>
+        </section>
+
+        ${x.bookings.length ? '' : `<button class="btn btn--ghost st" id="c-del" style="color:var(--bad);justify-self:start">${icon('trash')}امسحي العميلة</button>`}
+      </div>
+    </div>`;
+    stagger(el);
+    $$('.kpi [data-n]', el).forEach((b) => countUp(b, +b.dataset.n, b.hasAttribute('data-money') ? { fmt: (n) => m(Math.round(n)) } : undefined));
+  }
+
+  await load(); paint();
+
+  // ---------- حفظ البيانات أول بأول ----------
+  let timer;
+  const saved = (t) => { const p = $('#c-saved', el); if (p) p.innerHTML = t; };
+  const save = (what) => { clearTimeout(timer); saved('<span class="dirty-dot"></span>بحفظ…'); timer = setTimeout(async () => { await saveCustomer(c, what); title = c.name; saved(`${icon('check')}اتحفظ`); }, 600); };
+  el.addEventListener('input', async (e) => {
+    const f = e.target.dataset.f; if (!f) return;
+    const v = e.target.value.trim();
+    if (f === 'phone') {
+      const p = normalizePhone(v), hint = $('#c-ph', el);
+      if (!validPhone(p)) { hint.textContent = 'الرقم ناقص أو غلط'; hint.className = 'hint bad'; return; }
+      const other = await phoneTaken(p, c.id);
+      if (other) { hint.innerHTML = `متسجل باسم <a href="#/customer/${other.id}">${esc(other.name)}</a>`; hint.className = 'hint bad'; return; }
+      hint.textContent = 'تمام ✓'; hint.className = 'hint'; c.phone = p;
+    } else c[f] = v;
+    save('تعديل بيانات');
+  });
+  el.addEventListener('change', async (e) => {
+    if (e.target.id === 'c-no') { c.noOffers = e.target.checked; save(c.noOffers ? 'وقف العروض' : 'رجوع العروض'); }
+    const side = e.target.dataset.up;
+    if (side && e.target.files[0]) {
+      try { await saveIdCard(c, side, e.target.files[0]); shown.add(side); toast('صورة البطاقة اتحفظت على الجهاز'); }
+      catch { toast('مقدرتش أقرا الصورة دي', 'bad'); }
+    }
+  });
+  el.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-tag]');
+    if (t) { const g = t.dataset.tag; c.tags = c.tags.includes(g) ? c.tags.filter((y) => y !== g) : [...c.tags, g]; t.classList.toggle('is-on'); save('تاجات'); return; }
+    if (e.target.closest('#tag-new')) {
+      const v = await modal(`<h3 class="modal__t">تاج جديد</h3><input class="in" id="tn" placeholder="مثلاً: بتحب الدانتيل"><div class="modal__acts"><button class="btn btn--gold" data-ok>ضيفي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
+        (box, done) => { $('#tn', box).focus(); $('[data-ok]', box).onclick = () => done($('#tn', box).value.trim()); $('[data-no]', box).onclick = () => done(null); $('#tn', box).onkeydown = (k) => k.key === 'Enter' && done($('#tn', box).value.trim()); });
+      if (v && !c.tags.includes(v)) { c.tags.push(v); await saveCustomer(c, 'تاجات'); paint(); }
+      return;
+    }
+    const sh = e.target.closest('[data-show]');
+    if (sh) {
+      const side = sh.dataset.show;
+      if (shown.has(side)) { // فتح بالحجم الكامل
+        const k = cards.find((y) => y.side === side);
+        modal(`<img src="${urlFor(k.blob)}" alt="صورة البطاقة" style="width:100%;border-radius:14px;display:block"><div class="modal__acts"><button class="btn btn--ghost" data-no>اقفلي</button></div>`, (box, done) => { $('[data-no]', box).onclick = () => done(); });
+      } else { shown.add(side); sh.closest('.idc').classList.add('is-shown'); await logIdView(c); }
+      return;
+    }
+    const del = e.target.closest('[data-del]');
+    if (del && await confirmBox('تمسحي صورة البطاقة؟', 'الصورة هتتمسح من الجهاز ومش هترجع.', { ok: 'امسحي' })) { await deleteIdCard(cards.find((y) => y.id === del.dataset.del), c); return; }
+    const w = e.target.closest('[data-wa]');
+    if (w) { openWA(w.dataset.wa, w.dataset.b, ctx); return; }
+    if (e.target.closest('#c-del') && await confirmBox(`تمسحي ${c.name}؟`, 'هتتمسح هي وصور البطاقة بتاعتها من البرنامج.', { ok: 'امسحي' })) {
+      try { await deleteCustomer(c); toast('العميلة اتمسحت'); navigate('customers'); } catch (err) { toast(err.message, 'bad', 4000); }
+    }
+  });
+
+  let rt;
+  return onChange((name) => {
+    if (!['idcards', 'bookings', 'payments'].includes(name)) return;
+    clearTimeout(rt); rt = setTimeout(async () => { await load(); paint(); }, 200);
+  });
+}

@@ -1,7 +1,8 @@
 import { esc, icon, $, $$, toast, stagger } from '../ui.js';
 import { site, saveSite, normalizePhone, validPhone } from '../store.js';
 import { db } from '../db.js';
-import { publish, testConnection, downloadData } from '../publish.js';
+import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
+import { processPhoto, urlFor } from '../images.js';
 
 export const title = 'الموقع';
 
@@ -11,9 +12,10 @@ const LABELS = {
   'dresses.kicker': 'فوق عنوان الفساتين', 'dresses.title': 'عنوان الفساتين', 'dresses.ask': 'زرار "اسألي على الفستان"', 'dresses.askOther': 'زرار "تاريخ تاني"', 'dresses.empty': 'لما مفيش فساتين',
   'how.kicker': 'فوق "إزاي تحجزي"', 'how.title': 'عنوان "إزاي تحجزي"', 'how.1.title': 'الخطوة 1', 'how.1.text': 'شرح الخطوة 1', 'how.2.title': 'الخطوة 2', 'how.2.text': 'شرح الخطوة 2', 'how.3.title': 'الخطوة 3', 'how.3.text': 'شرح الخطوة 3',
   'reviews.kicker': 'فوق الآراء', 'reviews.title': 'عنوان الآراء', 'visit.title': 'عنوان "زورينا"', 'visit.address': 'كلمة "العنوان"', 'visit.hours': 'كلمة "المواعيد"', 'visit.whatsapp': 'كلمة "واتساب"',
-  'nav.dresses': 'القايمة: الفساتين', 'nav.how': 'القايمة: إزاي تحجزي', 'nav.visit': 'القايمة: زورينا', 'nav.whatsapp': 'زرار الواتساب فوق', 'footer.rights': 'آخر الصفحة',
+  'nav.dresses': 'القايمة: الفساتين', 'nav.how': 'القايمة: إزاي تحجزي', 'nav.visit': 'القايمة: زورينا', 'nav.whatsapp': 'زرار الواتساب', 'nav.tiktok': 'زرار تيك توك', 'footer.rights': 'آخر الصفحة',
+  'viewer.availTitle': 'عنوان الأيام المتاحة (في صفحة الفستان)', 'viewer.availHint': 'شرح الأيام المتاحة',
 };
-const GROUPS = [['الواجهة', 'hero.'], ['الفساتين', 'dresses.'], ['إزاي تحجزي', 'how.'], ['الآراء وزورينا', /^(reviews|visit)\./], ['القايمة وآخر الصفحة', /^(nav|footer)\./]];
+const GROUPS = [['الواجهة', 'hero.'], ['الفساتين', /^(dresses|viewer)\./],['إزاي تحجزي', 'how.'], ['الآراء وزورينا', /^(reviews|visit)\./], ['القايمة وآخر الصفحة', /^(nav|footer)\./]];
 const SECTIONS = { hero: 'الواجهة (أول الصفحة)', dresses: 'الفساتين', how: 'إزاي تحجزي', reviews: 'آراء العرايس', visit: 'زورينا' };
 const DAYS = ['السبت', 'الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة'];
 
@@ -56,8 +58,10 @@ export async function render(el) {
       <div class="fgrid">
         <div class="f"><label for="fb">فيسبوك</label><input class="in in--ltr" id="fb" value="${esc(s.brand.social?.facebook)}" placeholder="لينك الصفحة"></div>
         <div class="f"><label for="ig">إنستجرام</label><input class="in in--ltr" id="ig" value="${esc(s.brand.social?.instagram)}" placeholder="لينك الحساب"></div>
-        <div class="f"><label for="tt">تيك توك</label><input class="in in--ltr" id="tt" value="${esc(s.brand.social?.tiktok)}"></div>
       </div>
+      <div class="f"><label for="tt">تيك توك <span class="hint" id="tt-ok"></span></label>
+        <div style="display:flex;gap:8px"><input class="in in--ltr" id="tt" value="${esc(s.brand.social?.tiktok)}" placeholder="@dresscode أو لينك الحساب"><a class="btn btn--tt btn--icon" id="tt-test" target="_blank" rel="noopener" title="افتحي الحساب">${icon('tiktok')}</a></div>
+        <span class="hint">لما تحطيه بيظهر زرار تيك توك عريض جنب الواتساب في الموقع، وزرار صغير فوق وفي الشريط اللي تحت على الموبايل.</span></div>
     </section>
 
     <section class="card st stack" style="gap:14px">
@@ -68,6 +72,8 @@ export async function render(el) {
       <div class="callout"><span>${icon('info')}</span><span id="dev-note"></span></div>
       <div id="devbox" class="stack" style="gap:14px"></div>
     </section>
+
+    <section class="card st stack" style="gap:12px" id="frame"></section>
 
     <section class="card st stack" style="gap:12px">
       <h2 class="sec" style="margin:0">شريط العروض</h2>
@@ -101,7 +107,16 @@ export async function render(el) {
   field('map', (v) => (s.brand.mapUrl = v));
   field('hours', (v) => (s.brand.hours = v));
   s.brand.social ||= {};
-  field('fb', (v) => (s.brand.social.facebook = v)); field('ig', (v) => (s.brand.social.instagram = v)); field('tt', (v) => (s.brand.social.tiktok = v));
+  field('fb', (v) => (s.brand.social.facebook = v)); field('ig', (v) => (s.brand.social.instagram = v));
+  const ttCheck = () => {
+    const v = $('#tt', el).value.trim(), u = tiktokUrl(v);
+    $('#tt', el).classList.toggle('is-bad', !!v && !u);
+    $('#tt-ok', el).textContent = !v ? 'لسه متحطش' : u ? 'تمام ✓' : 'اكتبي اسم الحساب أو لينكه';
+    const a = $('#tt-test', el); a.href = u || '#'; a.classList.toggle('is-off', !u);
+    return u;
+  };
+  ttCheck();
+  $('#tt', el).addEventListener('input', () => { const v = $('#tt', el).value.trim(); if (!v || ttCheck()) { s.brand.social.tiktok = v; autosave(); } ttCheck(); });
   const t12 = (v) => { let [h, m] = v.split(':').map(Number); const part = h < 12 ? (h < 5 ? 'بالليل' : 'الصبح') : h < 16 ? 'الضهر' : h < 19 ? 'العصر' : 'بالليل'; h = h % 12 || 12; return `${h}${m ? ':' + String(m).padStart(2, '0') : ''} ${part}`; };
   $('#h-make', el).addEventListener('click', () => {
     const f = $('#h-from', el).value, t = $('#h-to', el).value;
@@ -124,7 +139,8 @@ export async function render(el) {
         <div class="f f--full"><span class="lbl">الفساتين جنب بعض</span><div class="sopts" id="st-cards">${(dev === 'mobile' ? [1, 2] : [3, 4, 5]).map((n) => `<label class="sopt"><input type="radio" name="cards" value="${n}"${(st.cardsPerRow || (dev === 'mobile' ? 2 : 4)) === n ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div></div>
       </div>
       <label class="toggle"><span><b>صورة الفستان في أول الصفحة</b><small>الفستان اللي جوه القوس</small></span><span class="sw"><input type="checkbox" id="st-art"${st.heroArt !== false ? ' checked' : ''}><i></i></span></label>
-      ${dev === 'mobile' ? `<label class="toggle"><span><b>شريط الزراير تحت</b><small>"اختاري تاريخك" و"واتساب" ثابتين تحت الشاشة</small></span><span class="sw"><input type="checkbox" id="st-bar"${st.bottomBar !== false ? ' checked' : ''}><i></i></span></label>` : ''}
+      ${dev === 'mobile' ? `<label class="toggle"><span><b>شريط الزراير تحت</b><small>"اختاري تاريخك" و"واتساب" ثابتين تحت الشاشة</small></span><span class="sw"><input type="checkbox" id="st-bar"${st.bottomBar !== false ? ' checked' : ''}><i></i></span></label>
+      <label class="toggle"><span><b>زرار تيك توك في الشريط اللي تحت</b><small>بيظهر لو حطيتي حساب تيك توك</small></span><span class="sw"><input type="checkbox" id="st-tt"${st.tiktokBar !== false ? ' checked' : ''}><i></i></span></label>` : ''}
       <div><h3 class="sec" style="font-size:16px">الأقسام على ${dev === 'mobile' ? 'الموبايل' : 'الكمبيوتر'}</h3>
         <div class="sec-list">${order.map((id) => { const base = s.sections.find((x) => x.id === id); const on = D.sections[id] ?? base.visible;
           return `<div class="sec-item"><b>${SECTIONS[id] || id}</b><span class="pill ${on ? 't-ok' : 't-mute'}">${on ? 'ظاهر' : 'مخفي'}</span><span class="sw"><input type="checkbox" data-sec="${id}"${on ? ' checked' : ''} aria-label="${SECTIONS[id]}"><i></i></span></div>`; }).join('')}</div></div>
@@ -156,6 +172,7 @@ export async function render(el) {
     if (t.name === 'cards') D.style.cardsPerRow = +t.value;
     if (t.id === 'st-art') D.style.heroArt = t.checked;
     if (t.id === 'st-bar') D.style.bottomBar = t.checked;
+    if (t.id === 'st-tt') D.style.tiktokBar = t.checked;
     if (t.dataset.sec) { D.sections[t.dataset.sec] = t.checked; const pill = t.closest('.sec-item').querySelector('.pill'); pill.className = `pill ${t.checked ? 't-ok' : 't-mute'}`; pill.textContent = t.checked ? 'ظاهر' : 'مخفي'; }
     autosave();
   });
@@ -167,6 +184,48 @@ export async function render(el) {
     paintDev(); $$('details', el).forEach((d, i) => (d.open = open[i]));
     autosave();
   });
+
+  // ---------- الإطار اللي في آخر الموقع ----------
+  // لو في صورة (لوجو أو صورة المحل) بتاخد مكان الاسم، والاسم والجملة بينزلوا تحتها أصغر
+  async function paintFrame() {
+    const ph = s.brand.visitImage ? await db.meta('visitPhoto', null) : null;
+    const box = $('#frame', el);
+    const small = ph ? ph.versions[Object.keys(ph.versions).map(Number).sort((a, b) => a - b)[0]] : null;
+    box.innerHTML = `
+      <h2 class="sec" style="margin:0">${icon('image')}الإطار اللي في آخر الموقع</h2>
+      <p class="hint" style="margin:0">الإطار الدهبي اللي جنب "زورينا". تقدري تحطي فيه صورة (اللوجو أو صورة المحل) بدل الاسم، والاسم والجملة بينزلوا تحتها أصغر.</p>
+      <div class="vframe${ph ? ' has-img' : ''}"><div class="vframe__in">
+        ${ph ? `<img src="${urlFor(small)}" alt="">` : ''}
+        <b>${esc(s.brand.name)}</b><small>${esc(s.brand.tagline)}</small>
+      </div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <label class="btn btn--dark btn--sm">${icon('image')}${ph ? 'غيّري الصورة' : 'حطي صورة'}<input type="file" accept="image/*" id="vf-pick" hidden></label>
+        ${ph ? `<button type="button" class="btn btn--ghost btn--sm" id="vf-del" style="color:var(--bad)">${icon('trash')}شيلي الصورة</button>` : ''}
+      </div>
+      <p class="hint" id="vf-step" style="margin:0">اللوجو PNG بخلفية شفافة بيطلع أحلى حاجة. أي صورة من الموبايل تنفع، والبرنامج بيظبط حجمها.</p>
+      <div class="fgrid">
+        <div class="f"><label for="b-name">اسم المحل</label><input class="in" id="b-name" value="${esc(s.brand.name)}"></div>
+        <div class="f"><label for="b-tag">الجملة اللي تحته</label><input class="in" id="b-tag" value="${esc(s.brand.tagline)}"></div>
+      </div>`;
+    $('#vf-pick', box).addEventListener('change', async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      try {
+        const rec = await processPhoto(file, 'site:visit', 0, (x) => { $('#vf-step', box).textContent = x + '…'; });
+        await db.setMeta('visitPhoto', rec);
+        s.brand.visitImage = { id: rec.id };
+        await saveSite(s); paintPublish(); paintFrame();
+        toast('الصورة اتحطت في الإطار');
+      } catch { toast('مقدرتش أقرا الصورة دي، جربي صورة تانية', 'bad'); $('#vf-step', box).textContent = ''; }
+    });
+    $('#vf-del', box)?.addEventListener('click', async () => {
+      s.brand.visitImage = null; await db.setMeta('visitPhoto', null);
+      await saveSite(s); paintPublish(); paintFrame(); toast('رجع الاسم مكان الصورة');
+    });
+    const live = () => { $('.vframe b', box).textContent = s.brand.name; $('.vframe small', box).textContent = s.brand.tagline; };
+    $('#b-name', box).addEventListener('input', (e) => { s.brand.name = e.target.value.trim() || 'Dress Code'; live(); autosave(); });
+    $('#b-tag', box).addEventListener('input', (e) => { s.brand.tagline = e.target.value.trim(); live(); autosave(); });
+  }
+  paintFrame();
 
   // ---------- العروض والإعدادات ----------
   $('#promo-on', el).addEventListener('change', (e) => { s.promo.visible = e.target.checked; autosave(); });

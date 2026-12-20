@@ -1,5 +1,5 @@
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
-import { STATUSES, settings, saveSettings, nextCode, saveDress, deleteDress, dresses } from '../store.js';
+import { STATUSES, settings, saveSettings, nextCode, saveDress, deleteDress, dresses, sortSizes } from '../store.js';
 import { db, uid } from '../db.js';
 import { processPhoto, photosOf, thumb, checkQuality, GUIDE, kb } from '../images.js';
 import { openOriginal } from '../viewer.js';
@@ -113,22 +113,22 @@ export async function render(el, params, { navigate }) {
 
   // ---------- المقاسات ----------
   function sizes() {
-    const all = [...new Set([...s.sizes, ...draft.sizes])].sort((a, b) => parseFloat(a) - parseFloat(b) || String(a).localeCompare(b));
+    const all = sortSizes(new Set([...s.sizes, ...draft.sizes]));
     $('#sizes', el).innerHTML = all.map((z) => `<label class="sopt"><input type="checkbox" value="${esc(z)}"${draft.sizes.includes(z) ? ' checked' : ''}><span>${esc(z)}</span></label>`).join('') +
       '<button type="button" class="chip" id="add-size">+ مقاس جديد</button>';
   }
   sizes();
   $('#sizes', el).addEventListener('change', (e) => {
     const v = e.target.value;
-    draft.sizes = e.target.checked ? [...draft.sizes, v] : draft.sizes.filter((z) => z !== v);
+    draft.sizes = e.target.checked ? sortSizes([...draft.sizes, v]) : draft.sizes.filter((z) => z !== v);
     setDirty();
   });
   $('#sizes', el).addEventListener('click', async (e) => {
     if (!e.target.closest('#add-size')) return;
-    const v = await ask('مقاس جديد', 'اكتبي المقاس زي ما بتقوليه في المحل (مثلاً 48 أو XL أو فري سايز)');
+    const v = await ask('مقاس جديد', 'اكتبي المقاس زي ما بتقوليه في المحل (مثلاً XXL أو 3XL أو فري سايز)');
     if (!v) return;
-    if (!s.sizes.includes(v)) { s.sizes.push(v); await saveSettings(s); }
-    if (!draft.sizes.includes(v)) draft.sizes.push(v);
+    if (!s.sizes.includes(v)) { s.sizes = sortSizes([...s.sizes, v]); await saveSettings(s); }
+    if (!draft.sizes.includes(v)) draft.sizes = sortSizes([...draft.sizes, v]);
     sizes(); setDirty();
     toast(`اتضاف مقاس ${v}، وهيظهر في فلاتر الموقع`);
   });

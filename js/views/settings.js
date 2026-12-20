@@ -1,5 +1,5 @@
 import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
-import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES } from '../store.js';
+import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES, sortSizes } from '../store.js';
 import { TEMPLATE_LABELS } from '../bookings.js';
 import { VERSION } from '../main.js';
 
@@ -20,6 +20,7 @@ export async function render(el) {
       </section>
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">المقاسات</h2>
+        <p class="hint" style="margin:0">دي اللي بتظهر لما تضيفي فستان، وفي فلتر المقاس على الموقع. بتترتب لوحدها: S ثم M ثم L ثم XL.</p>
         <div class="chips">${s.sizes.map((z, i) => `<span class="chip">${esc(z)} <button type="button" data-zdel="${i}" aria-label="امسحي ${esc(z)}" style="border:0;background:none;cursor:pointer;color:var(--mute);padding:0 2px">✕</button></span>`).join('')}</div>
         <div style="display:flex;gap:8px"><input class="in" id="z-new" placeholder="مقاس جديد"><button class="btn btn--dark" id="z-add">ضيفي</button></div>
       </section>
@@ -70,7 +71,7 @@ export async function render(el) {
     if (b.dataset.treset) { s.templates[b.dataset.treset] = DEFAULT_TEMPLATES[b.dataset.treset]; await save(); paint(); toast('رجعت الرسالة الأصلية'); }
     if (b.dataset.mdel) { if (s.methods.length < 2) { toast('لازم تفضل طريقة دفع واحدة على الأقل', 'bad'); return; } s.methods.splice(b.dataset.mdel, 1); await save(); paint(); }
     if (b.id === 'm-add') { const v = $('#m-new', el).value.trim(); if (v && !s.methods.includes(v)) { s.methods.push(v); await save(); paint(); toast(`اتضافت ${v}`); } }
-    if (b.dataset.zdel) { s.sizes.splice(b.dataset.zdel, 1); await save(); paint(); }
-    if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { s.sizes.push(v); await save(); paint(); toast(`اتضاف مقاس ${v}`); } }
+    if (b.dataset.zdel) { const z = s.sizes[b.dataset.zdel]; const n = used.filter((d) => d.sizes?.includes(z)).length; if (n && !(await confirmBox(`تمسحي مقاس ${z}؟`, `في ${n} فستان عليهم المقاس ده. هيفضل مكتوب عليهم، بس مش هيظهر في الاختيارات وانتي بتضيفي فستان جديد.`, { ok: 'امسحي' }))) return; s.sizes.splice(b.dataset.zdel, 1); await save(); paint(); }
+    if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { s.sizes = sortSizes([...s.sizes, v]); await save(); paint(); toast(`اتضاف مقاس ${v}`); } }
   });
 }

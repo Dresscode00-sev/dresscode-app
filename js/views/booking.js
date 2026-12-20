@@ -29,14 +29,16 @@ async function form(el, b, q, navigate) {
   const s = await settings();
   const ctx = await loadCtx();
   const list = await allBookings();
-  const cust = b ? await db.get('customers', b.customerId) : null;
+  // حجز جديد من صفحة العميلة: الاسم والرقم بيتملوا لوحدهم
+  const cust = await db.get('customers', b ? b.customerId : q.get('customer') || '-');
   title = isNew ? 'حجز جديد' : `تعديل حجز ${b.no}`;
+  const custPhone = cust?.phone ? (cust.phone.startsWith('20') ? '0' + cust.phone.slice(2) : cust.phone) : '';
 
   const f = isNew ? {
     kind: 'rent', event: validDate(q.get('event')) ? q.get('event') : '', pickup: '', ret: '', cleanDays: s.cleanDays,
-    dressId: ctx.dresses.has(q.get('dress')) ? q.get('dress') : '', name: '', phone: '', price: null, insurance: null,
+    dressId: ctx.dresses.has(q.get('dress')) ? q.get('dress') : '', name: cust?.name || '', phone: custPhone, price: null, insurance: null,
     paidNow: null, method: s.methods[0], alter: '', notes: '',
-  } : { ...b, name: cust?.name || '', phone: cust?.phone ? '0' + cust.phone.replace(/^20/, '') : '' };
+  } : { ...b, name: cust?.name || '', phone: custPhone };
   const touched = { pickup: !isNew, ret: !isNew, price: !isNew, insurance: !isNew };
   if (isNew && f.event) { f.pickup = addDays(f.event, -s.pickupBefore); f.ret = addDays(f.event, s.returnAfter); }
   const applyDressDefaults = () => {
@@ -363,7 +365,7 @@ async function detail(el, b0, q, navigate) {
           <h2 class="sec">${icon('users')}العميلة</h2>
           <div class="who">
             <span class="who__av">${esc((c?.name || '؟').trim().charAt(0))}</span>
-            <div><b>${esc(c?.name || 'من غير اسم')}</b><a class="in--ltr" href="tel:+${c?.phone}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
+            <div><b>${c ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : 'من غير اسم'}</b><a class="in--ltr" href="tel:+${c?.phone}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
             <a class="btn btn--ghost btn--sm btn--icon" href="tel:+${c?.phone}" aria-label="اتصلي">${icon('phone')}</a>
             <a class="btn btn--wa btn--sm btn--icon" href="${waLink(c?.phone || '', '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
           </div>
