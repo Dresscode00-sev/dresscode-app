@@ -1,6 +1,6 @@
 // بيخلي البرنامج يفتح من غير نت، وبيجيب النسخة الجديدة لما تترفع.
 // غيّري الرقم ده مع كل نسخة جديدة عشان الأجهزة تعرف إن في تحديث.
-const CACHE = 'dresscode-app-0.4.0';
+const CACHE = 'dresscode-app-0.4.1';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/db.js', 'js/store.js', 'js/images.js', 'js/viewer.js', 'js/art.js', 'js/seed.js', 'js/publish.js', 'js/dates.js', 'js/bookings.js', 'js/bookui.js', 'js/customers.js', 'js/money.js', 'js/auth.js', 'js/lock.js',
@@ -8,7 +8,8 @@ const CORE = [
   'assets/icon-192.png', 'assets/icon-512.png', 'assets/favicon-48.png',
 ];
 
-self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE))));
+// cache: 'reload' عشان النسخة الجديدة متتخلطش بملفات قديمة من كاش المتصفح
+self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' }))))));
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
 ));
