@@ -1,0 +1,26 @@
+// بيخلي البرنامج يفتح من غير نت، وبيجيب النسخة الجديدة لما تترفع.
+// غيّري الرقم ده مع كل نسخة جديدة عشان الأجهزة تعرف إن في تحديث.
+const CACHE = 'dresscode-app-0.2.0';
+const CORE = [
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css',
+  'js/main.js', 'js/ui.js', 'js/db.js', 'js/store.js', 'js/images.js', 'js/viewer.js', 'js/art.js', 'js/seed.js', 'js/publish.js', 'js/dates.js', 'js/bookings.js', 'js/bookui.js',
+  'js/views/home.js', 'js/views/dresses.js', 'js/views/dress.js', 'js/views/site.js', 'js/views/settings.js', 'js/views/soon.js', 'js/views/bookings.js', 'js/views/booking.js',
+  'assets/icon-192.png', 'assets/icon-512.png', 'assets/favicon-48.png',
+];
+
+self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE))));
+self.addEventListener('activate', (e) => e.waitUntil(
+  caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+));
+self.addEventListener('message', (e) => { if (e.data === 'skip') self.skipWaiting(); });
+
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET') return;
+  if (url.hostname === 'api.github.com') return; // النشر لازم يروح للنت دايماً
+  if (url.origin === location.origin) {
+    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => r || fetch(e.request)));
+  } else if (/fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
+    e.respondWith(caches.open(CACHE).then(async (c) => (await c.match(e.request)) || fetch(e.request).then((r) => { c.put(e.request, r.clone()); return r; })));
+  }
+});
