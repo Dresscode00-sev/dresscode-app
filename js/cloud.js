@@ -11,9 +11,7 @@ import { db, STORES, LOCAL_META, onChange } from './db.js';
 import * as A from './auth.js';
 
 const STAFF_DOMAIN = 'staff.dresscode.app';
-// مشروع المحل على Supabase. المفتاح ده عام (publishable) ومعمول عشان يتحط في البرامج،
-// والحماية كلها من قواعد الصلاحيات اللي على السيرفر. (الـ secret key عمره ما بيتحط هنا)
-export const PROJECT = { url: 'https://pacgdvrzohfjjurgvsbw.supabase.co', key: 'sb_publishable_g4QGxz9adZHygRdrCWxWmg_PJmYIZ2a' };
+export { PROJECT } from './project.js';
 const LIB = new URL('./vendor/supabase.js', import.meta.url).href;
 
 let cfg = null;      // meta 'cloud' (على الجهاز ده بس): { url, key, shopId, shopName, email, cursors, costs }
@@ -43,6 +41,7 @@ export function msg(e) {
   if (/already registered|already been registered/i.test(m)) return 'الإيميل ده عامل حساب قبل كده';
   if (/Password should be|weak.?password/i.test(m)) return 'الباسورد ضعيف. خليه 10 حروف وأرقام على الأقل';
   if (/rate limit|too many/i.test(m)) return 'محاولات كتير ورا بعض. استني شوية وجربي تاني';
+  if (/already in a shop/i.test(m)) return 'الإيميل ده عامل محل قبل كده. ادخلي بيه من "عندك حساب محل؟"';
   if (/shop exists/i.test(m)) return 'في محل متسجل قبل كده على المشروع ده. استخدمي "ربط جهاز" بإيميل صاحبة المحل';
   if (/relation .* does not exist|42P01|Could not find the (table|function)/i.test(m)) return 'جداول البرنامج مش موجودة في المشروع. لازم ملف الإعداد (schema.sql) يتشغّل الأول';
   if (/Invalid API key|No API key|JWT/i.test(m)) return 'المفتاح (anon key) غلط';
@@ -66,12 +65,20 @@ async function client() {
 }
 async function save() { await db.putRemote('meta', { key: 'cloud', value: cfg }); }
 
+// المحل مستني موافقة الأدمن (pending) أو موقوف (suspended): السيرفر مقفول عليه، والبيانات بتفضل على الجهاز
+let blocked = null;
+export const shopBlocked = () => blocked;
+async function shopStatus() {
+  try { const { data, error } = await sb.rpc('my_shop_status'); return error ? null : data; } catch { return null; }
+}
 async function whoami() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return null;
   const { data, error } = await sb.from('members').select('*').eq('user_id', session.user.id).maybeSingle();
   if (error) throw error;
-  if (!data || !data.active) return null;
+  if (!data) { const s = await shopStatus(); blocked = s === 'pending' || s === 'suspended' ? s : null; return null; }
+  blocked = null;
+  if (!data.active) return null;
   return { uid: data.user_id, shopId: data.shop_id, staffId: data.staff_id, role: data.role, perms: data.perms || [], kind: data.kind };
 }
 const readsCost = (a) => a && (a.role === 'owner' || a.perms.includes('dress.cost'));
@@ -265,7 +272,10 @@ async function run() {
     await client();
     // كل دورة بتتأكد إن الحساب لسه شغال (صاحبة المحل ممكن تكون وقفته من جهاز تاني)
     acct = await whoami();
+    if (!acct && blocked) { await counts(); set({ phase: blocked, error: '' }); return; }
     if (!acct) { await stopped(); await counts(); set({ phase: 'login' }); return; }
+    // المحل اتوافق عليه بعد ما اتعمل: حسابات الموظفين بتتعمل دلوقتي
+    if (acct.role === 'owner' && A.isOwner() && A.vaultOpen() && A.people().some((u) => !u.cloud || u.cloud.stale)) await team();
     set({ phase: 'syncing' });
     const work = async () => { await push(); await pull(); };
     if (navigator.locks) await navigator.locks.request('dc-sync', work); else await work();
@@ -331,6 +341,7 @@ export async function useAccount(u) {
   const { error } = await sb.auth.signInWithPassword({ email: u.cloud.email, password: pw });
   if (error) { set({ phase: 'error', error: msg(error) }); return; }
   acct = await whoami();
+  if (!acct && blocked) { set({ phase: blocked, error: '' }); return; }
   if (!acct) return stopped();
   live();
   kick(100);
@@ -446,6 +457,10 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   onStep('بدخل بحسابك');
   await signIn(email.trim(), password, false);
   const a = await whoami();
+  if (!a && blocked) {
+    await sb.auth.signOut(); cfg = null;
+    throw new Error(blocked === 'pending' ? 'المحل لسه مستني الموافقة. أول ما يتوافق عليه تقدري تدخلي من هنا' : 'المحل ده موقوف دلوقتي. كلمي الدعم');
+  }
   if (!a) { await sb.auth.signOut(); cfg = null; throw new Error('الحساب ده مش مربوط بمحل على المشروع ده'); }
   if (a.role !== 'owner') { await sb.auth.signOut(); cfg = null; throw new Error('ربط جهاز جديد لصاحبة المحل بس'); }
   acct = a;

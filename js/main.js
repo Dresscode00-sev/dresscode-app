@@ -7,7 +7,7 @@ import { showEntry, closeEntry } from './entry.js';
 import { initShell, opened } from './shell.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.4';
+export const VERSION = '0.5.5';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -16,6 +16,8 @@ const SYNC = {
   synced: ['متزامن مع السحابة', 'is-ok'],
   offline: ['من غير نت · هيترفع لما يرجع', 'is-off'],
   login: ['مستني حد يدخل برقمه', 'is-off'],
+  pending: ['المحل مستني الموافقة · البيانات محفوظة على الجهاز', 'is-off'],
+  suspended: ['المحل موقوف · كلمي الدعم', 'is-bad'],
   error: ['المزامنة واقفة', 'is-bad'],
 };
 function paintSync(s) {

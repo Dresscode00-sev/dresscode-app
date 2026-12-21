@@ -68,7 +68,7 @@ export const cloudWindow = () => `
   <div class="cwin__bar"><button type="button" data-sh="min" aria-label="صغّري الشباك">–</button><button type="button" data-sh="close" aria-label="اقفلي البرنامج">×</button></div>`;
 
 // حالة السحابة فوق الأسامي
-const PILL = { synced: ['متصل بالسحابة', 'ok'], syncing: ['بيزامن…', 'busy'], offline: ['من غير نت', 'off'], login: ['متصل بالسحابة', 'ok'], error: ['السحابة واقفة', 'bad'] };
+const PILL = { synced: ['متصل بالسحابة', 'ok'], syncing: ['بيزامن…', 'busy'], offline: ['من غير نت', 'off'], login: ['متصل بالسحابة', 'ok'], pending: ['مستني الموافقة', 'off'], suspended: ['المحل موقوف', 'bad'], error: ['السحابة واقفة', 'bad'] };
 export function pill(s) {
   const p = PILL[s?.phase]; if (!p) return '';
   return `<span class="cpill is-${p[1]}"><i></i>${esc(p[0])}</span>`;
