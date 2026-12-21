@@ -434,6 +434,7 @@ export async function createShop({ url, key, email, password, shopName }) {
   }
   db.changed('outbox');
   started = false; start();
+  await A.bindAccount(email.trim(), password).catch(() => {});
   // الجهاز يدخل بحساب الرقم السري بتاعها (مش الإيميل) زي أي جهاز تاني
   await useAccount(A.people().find((u) => u.id === sid));
 }
@@ -458,6 +459,18 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   onStep('بجيب البيانات من السحابة');
   await pull();
   onStep('خلصت');
+}
+
+// بيتأكد إن الإيميل والباسورد بتوع حساب صاحبة المحل فعلاً (من غير ما يغيّر الحساب اللي الجهاز داخل بيه)
+export async function checkOwnerLogin(email, password) {
+  if (!connected()) throw new Error('البرنامج مش مربوط بالسحابة على الجهاز ده');
+  if (!navigator.onLine) throw new Error('محتاجة نت عشان نتأكد من الباسورد');
+  if (String(email).trim().toLowerCase() !== String(cfg.email || '').toLowerCase()) throw new Error('ده مش إيميل حساب المحل');
+  const L = await lib();
+  const tmp = L.createClient(cfg.url, cfg.key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'dc.sb.chk' } });
+  const { error } = await tmp.auth.signInWithPassword({ email: email.trim(), password });
+  if (!error) await tmp.auth.signOut({ scope: 'local' }).catch(() => {});
+  if (error) throw new Error(/invalid/i.test(error.message) ? 'الباسورد غلط' : msg(error));
 }
 
 export async function nextBookingNo(atLeast) {

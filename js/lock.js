@@ -1,6 +1,8 @@
 // شاشة القفل: مين بتشتغل دلوقتي + الرقم السري، ونافذة "اكتبي رقمك تاني" لفتح الخزن.
 import { $, $$, esc, icon, modal, reduced, toast } from './ui.js';
-import { people, login, recover, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
+import { people, login, recover, recoverWithAccount, acctRecovery, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
+import { onCloud } from './cloud.js';
+import { dressArt, brandRow, cloudWindow, pill } from './shell.js';
 
 export const hue = (id) => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 export const initials = (name) => (String(name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟');
@@ -40,10 +42,12 @@ export function showLock() {
   el.className = 'lock';
   el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'البرنامج مقفول');
   el.innerHTML = `
-    <div class="lock__glow" aria-hidden="true"></div>
-    <div class="lock__in">
-      <img class="lock__logo" src="assets/icon-192.png" width="76" height="76" alt="">
-      <h1 class="lock__brand">Dress Code</h1>
+    ${cloudWindow()}
+    ${dressArt()}
+    <div class="lock__side"><div class="lock__in">
+      ${brandRow()}
+      <h2 class="lock__h">أهلاً بيكي <em>تاني</em></h2>
+      <div class="lock__cloud" id="lk-cloud" aria-live="polite"></div>
       <section class="lock__step" id="lk-who">
         <p class="lock__p">مين بتشتغل دلوقتي؟</p>
         <div class="lock__who">${users.map((u, i) => `<button type="button" class="lock__u" data-u="${u.id}" style="--i:${i}">${avatar(u, 'ava--lg')}<b>${esc(u.name)}</b><small>${u.role === 'owner' ? 'صاحبة المحل' : 'موظفة'}</small></button>`).join('')}</div>
@@ -55,12 +59,13 @@ export function showLock() {
         <p class="lock__msg" id="lk-msg" aria-live="assertive"></p>
         <button type="button" class="lock__forgot" id="lk-forgot">نسيتي الرقم السري؟</button>
       </section>
-    </div>`;
+    </div></div>`;
   document.body.appendChild(el);
   const app = $('#app'); app.inert = true; app.classList.add('is-locked');
   document.documentElement.classList.add('locked');
 
   let sel = null, timer = null;
+  const offCloud = onCloud((st) => { const c = $('#lk-cloud', el); if (c) c.innerHTML = pill(st); });
   const msg = (t, bad) => { const m = $('#lk-msg', el); m.textContent = t; m.classList.toggle('is-bad', !!bad); };
   const pad = pinPad($('#lk-pin', el), { onFull: async (pin) => {
     pad.busy = true; $('.dots', el).classList.add('is-busy'); msg('بتأكد…');
@@ -108,7 +113,7 @@ export function showLock() {
 
   let resolve;
   const close = () => {
-    clearInterval(timer);
+    clearInterval(timer); offCloud();
     document.removeEventListener('keydown', onKey);
     app.inert = false; app.classList.remove('is-locked');
     document.documentElement.classList.remove('locked');
@@ -127,22 +132,45 @@ async function forgot(u) {
       <div class="modal__acts"><button class="btn btn--gold" data-no>تمام</button></div>`, (box, done) => { $('[data-no]', box).onclick = () => done(); });
     return;
   }
-  await modal(`<h3 class="modal__t">${icon('alert')} دخول بكود الاسترجاع</h3>
-    <p class="modal__p">اكتبي الكود اللي البرنامج إداهولك أول مرة (16 حرف ورقم)، واختاري رقم سري جديد.</p>
+  const acct = acctRecovery();
+  let byCode = !acct;
+  await modal(`<h3 class="modal__t">${icon('alert')} <span id="rt"></span></h3>
+    <p class="modal__p" id="rd"></p>
     <div class="stack" style="gap:12px">
-      <div class="f"><label for="rc">كود الاسترجاع</label><input class="in in--ltr in--code" id="rc" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+      <div id="ra" class="stack" style="gap:12px">
+        <div class="f"><label for="re">إيميل حساب المحل</label><input class="in in--ltr" id="re" type="email" autocomplete="username" spellcheck="false" value="${esc(acct)}"></div>
+        <div class="f"><label for="rw">باسورد حساب المحل</label><input class="in in--ltr" id="rw" type="password" autocomplete="current-password"></div>
+      </div>
+      <div class="f" id="rcw"><label for="rc">كود الاسترجاع</label><input class="in in--ltr in--code" id="rc" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
       ${pinFields('rp', 'الرقم السري الجديد')}
       <p class="hint bad" id="rm" style="margin:0;min-height:1.3em"></p>
+      ${acct ? '<button type="button" class="lock__link lock__link--dark" id="rs"></button>' : ''}
     </div>
     <div class="modal__acts"><button class="btn btn--gold" data-ok>ادخلي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
   (box, done) => {
-    $('#rc', box).focus();
+    const paint = () => {
+      $('#rt', box).textContent = byCode ? 'دخول بكود الاسترجاع' : 'دخول بحساب المحل';
+      $('#rd', box).textContent = byCode
+        ? (acct ? 'اكتبي الكود (16 حرف ورقم إنجليزي)، واختاري رقم سري جديد.' : 'اكتبي الكود اللي البرنامج إداهولك (16 حرف ورقم إنجليزي)، واختاري رقم سري جديد. ولما تدخلي، اربطي الاسترجاع بحساب المحل من صفحة الموظفين عشان متحتاجيش الكود تاني.')
+        : 'اكتبي إيميل وباسورد حساب المحل (اللي بتدخلي بيه على جهاز جديد)، واختاري رقم سري جديد.';
+      $('#ra', box).hidden = byCode; $('#rcw', box).hidden = !byCode;
+      if ($('#rs', box)) $('#rs', box).textContent = byCode ? 'ارجعي للدخول بحساب المحل' : 'معايا كود الاسترجاع';
+      $('#rm', box).textContent = '';
+      setTimeout(() => $(byCode ? '#rc' : (acct ? '#rw' : '#re'), box).focus(), 30);
+    };
+    paint();
+    $('#rs', box)?.addEventListener('click', () => { byCode = !byCode; paint(); });
     $('[data-no]', box).onclick = () => done(false);
     $('[data-ok]', box).onclick = async () => {
-      const p = readPins(box, 'rp'); if (p.error) { $('#rm', box).textContent = p.error; return; }
+      const m = $('#rm', box);
+      if (!byCode && (!$('#re', box).value.trim() || !$('#rw', box).value)) { m.textContent = 'اكتبي الإيميل والباسورد'; return; }
+      const p = readPins(box, 'rp'); if (p.error) { m.textContent = p.error; return; }
       const b = $('[data-ok]', box); b.disabled = true; b.textContent = 'بتأكد…';
-      try { await recover($('#rc', box).value, p.pin); done(true); toast('دخلتي، والرقم السري اتغير'); closeCurrent?.(); }
-      catch (err) { $('#rm', box).textContent = err.message.replace('الرقم', 'الكود'); b.disabled = false; b.textContent = 'ادخلي'; }
+      try {
+        if (byCode) await recover($('#rc', box).value, p.pin);
+        else await recoverWithAccount($('#re', box).value, $('#rw', box).value, p.pin);
+        done(true); toast('دخلتي، والرقم السري اتغير'); closeCurrent?.();
+      } catch (err) { m.textContent = byCode ? err.message.replace('الرقم', 'الكود') : err.message; b.disabled = false; b.textContent = 'ادخلي'; }
     };
   });
 }

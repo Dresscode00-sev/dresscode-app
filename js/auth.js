@@ -327,6 +327,32 @@ export async function recover(code, newPin) {
   fire();
   useAccount(o).catch(() => {});
 }
+// الاسترجاع بحساب المحل: نسخة من مفتاح صاحبة المحل مقفولة بإيميل وباسورد حساب المحل.
+// بتتزامن مع باقي البيانات، فأي جهاز داخل على المحل يقدر يرجّع بيها (حتى من غير نت).
+const acctSecret = (email, pw) => 'acct|' + String(email || '').trim().toLowerCase() + '|' + pw;
+const owner = () => people().find((x) => x.role === 'owner');
+export const acctRecovery = () => owner()?.acctEmail || '';
+export async function bindAccount(email, password) {
+  needOwner();
+  me.acct = await lockPriv(myPriv, acctSecret(email, password));
+  me.acctEmail = String(email).trim().toLowerCase();
+  await saveStaff();
+  await audit(me.id, 'الاسترجاع اتربط بحساب المحل');
+}
+export async function recoverWithAccount(email, password, newPin) {
+  const o = owner();
+  if (!o?.acct) throw new Error('الاسترجاع بحساب المحل مش متفعّل لسه. استخدمي كود الاسترجاع');
+  let priv;
+  try { priv = await checkPin(o, acctSecret(email, password), o.acct, 'recovery'); }
+  catch (e) { throw new Error(e.message.replace('الرقم غلط', 'الإيميل أو الباسورد غلط')); }
+  o.box = await lockPriv(priv, newPin);
+  me = o; await openVault(priv);
+  o.lastAt = Date.now();
+  await saveStaff(); remember();
+  await audit(o.id, 'دخول بحساب المحل وتغيير الرقم السري');
+  fire();
+  useAccount(o).catch(() => {});
+}
 export async function newRecoveryCode() {
   needOwner();
   const code = recoveryCode();

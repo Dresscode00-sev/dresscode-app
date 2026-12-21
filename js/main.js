@@ -3,9 +3,11 @@ import { $, esc, icon, ripple, reduced, modal } from './ui.js';
 import { boot } from './store.js';
 import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
+import { showEntry, closeEntry } from './entry.js';
+import { initShell, opened } from './shell.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.2';
+export const VERSION = '0.5.3';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -153,7 +155,7 @@ function deny(view, mod) {
 
 let cleanup = null, token = 0;
 async function route() {
-  if (enabled() && !user()) return; // مقفول: شاشة القفل هي اللي ظاهرة
+  if (!user()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const my = ++token;
   const hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[0];
@@ -186,18 +188,22 @@ async function route() {
 
 export function navigate(to) { location.hash = '#/' + to; }
 
+// البرنامج مبيفتحش من غير ما حد يدخل: جهاز جديد بيدخل بحساب المحل، وبعدها كل واحدة برقمها السري
 async function gate() {
-  if (user()) closeLock();
-  if (enabled() && !user()) {
+  if (user()) { closeLock(); closeEntry(); }
+  if (!user()) {
     cleanup?.(); cleanup = null;
     $('#view').innerHTML = '';
-    await showLock();
+    if (enabled()) await showLock(); else await showEntry();
+    if (!user()) return; // اللي فتح الشاشة هو اللي هيكمّل
   }
+  opened();
   buildNav();
   await route();
 }
 
 async function start() {
+  initShell();
   $('#ver').textContent = 'نسخة ' + VERSION;
   siteLink();
   ripple(document.body);
