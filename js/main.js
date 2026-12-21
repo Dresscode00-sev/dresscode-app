@@ -5,7 +5,7 @@ import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -38,6 +38,18 @@ function meBtn(id) {
   else document.querySelector('#top-title')?.after(b);
   b.addEventListener('click', () => meMenu());
   return b;
+}
+
+// لينك موقع الفساتين تحت في القايمة (بيفتح في المتصفح، حتى من برنامج الويندوز)
+const SHOP_SITE = 'https://dresscode00-sev.github.io/dresscode/';
+function siteLink() {
+  if (document.getElementById('side-site')) return;
+  const a = document.createElement('a');
+  a.id = 'side-site'; a.className = 'side__site';
+  a.href = SHOP_SITE; a.target = '_blank'; a.rel = 'noopener';
+  a.innerHTML = `${icon('globe')}<span>موقع الفساتين</span><b aria-hidden="true">↗</b>`;
+  const sync = document.getElementById('sync');
+  if (sync) sync.before(a); else document.querySelector('.side__foot')?.append(a);
 }
 
 // perm: الصلاحية اللي لازم تبقى معاها عشان تشوف الشاشة. staff = صاحبة المحل بس
@@ -187,6 +199,7 @@ async function gate() {
 
 async function start() {
   $('#ver').textContent = 'نسخة ' + VERSION;
+  siteLink();
   ripple(document.body);
   await boot();
   await initAuth();
