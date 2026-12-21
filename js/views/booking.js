@@ -367,8 +367,8 @@ async function detail(el, b0, q, navigate) {
           <h2 class="sec">${icon('users')}العميلة</h2>
           <div class="who">
             <span class="who__av">${esc((c?.name || '؟').trim().charAt(0))}</span>
-            <div><b>${c && can('customer.view') ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</b><a class="in--ltr" href="tel:+${c?.phone}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
-            <a class="btn btn--ghost btn--sm btn--icon" href="tel:+${c?.phone}" aria-label="اتصلي">${icon('phone')}</a>
+            <div><b>${c && can('customer.view') ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</b><a class="in--ltr" href="tel:+${esc(c?.phone || '')}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
+            <a class="btn btn--ghost btn--sm btn--icon" href="tel:+${esc(c?.phone || '')}" aria-label="اتصلي">${icon('phone')}</a>
             <a class="btn btn--wa btn--sm btn--icon" href="${waLink(c?.phone || '', '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
           </div>
         </section>
