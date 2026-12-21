@@ -32,8 +32,8 @@ export function showEntry() {
       ${brandRow()}
 
       <section class="lock__step" id="en-link">
-        <h2 class="lock__h">أهلاً بيكي <em>تاني</em></h2>
-        <p class="lock__p">ادخلي بحساب المحل عشان البيانات تنزل على الجهاز ده</p>
+        <h2 class="lock__h">أهلاً <em>بيكي</em></h2>
+        <p class="lock__p">عندك حساب محل؟ ادخلي بيه والبيانات تنزل على الجهاز ده</p>
         <form class="glass" id="en-lf" novalidate>
           <div class="fl"><input id="en-em" type="email" placeholder=" " autocomplete="username" spellcheck="false" dir="ltr"><label for="en-em">إيميل المحل</label></div>
           <div class="fl"><input id="en-pw" type="password" placeholder=" " autocomplete="current-password" dir="ltr"><label for="en-pw">الباسورد</label>
@@ -42,7 +42,7 @@ export function showEntry() {
           <button class="btn glass__go" type="submit">ادخلي <span class="glass__arr">←</span></button>
           <p class="glass__note">${icon('shield')}<span>الحساب ده بتاع صاحبة المحل بس. بعد ما الجهاز يدخل مرة، كل واحدة بتدخل برقمها السري.</span></p>
         </form>
-        <p class="lock__alt">أول مرة خالص؟ <button type="button" class="lock__link" data-go="new">اعملي حساب المحل</button></p>
+        <p class="lock__alt">أول مرة خالص؟ <button type="button" class="lock__link" data-go="new">اعملي محل جديد</button></p>
       </section>
 
       <section class="lock__step" id="en-new" hidden>
