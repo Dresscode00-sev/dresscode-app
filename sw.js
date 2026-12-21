@@ -1,6 +1,6 @@
 // بيخلي البرنامج يفتح من غير نت، وبيجيب النسخة الجديدة لما تترفع.
 // غيّري الرقم ده مع كل نسخة جديدة عشان الأجهزة تعرف إن في تحديث.
-const CACHE = 'dresscode-app-0.5.4';
+const CACHE = 'dresscode-app-0.5.4-1';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/db.js', 'js/store.js', 'js/images.js', 'js/viewer.js', 'js/art.js', 'js/seed.js', 'js/publish.js', 'js/dates.js', 'js/bookings.js', 'js/bookui.js', 'js/customers.js', 'js/money.js', 'js/auth.js', 'js/lock.js', 'js/entry.js', 'js/shell.js', 'js/cloud.js', 'js/vendor/supabase.js',
