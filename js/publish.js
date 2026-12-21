@@ -2,7 +2,7 @@
 // الصور بتتسمّى ببصمة محتواها، فالصورة اللي اترفعت قبل كده مبتترفعش تاني.
 import { db } from './db.js';
 import { dresses, site, sortSizes } from './store.js';
-import { photosOf } from './images.js';
+import { photosOf, asBlob } from './images.js';
 import { isActive, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
 import { must } from './auth.js';
@@ -56,7 +56,7 @@ export async function build() {
       const ws = Object.keys(p.versions).map(Number).sort((a, b) => a - b);
       const paths = {};
       for (const w of ws) {
-        const blob = p.versions[w];
+        const blob = await asBlob(p.versions[w]);
         const path = `assets/dresses/${d.code}-${await hash(blob)}-${w}.webp`;
         paths[w] = path; files.push({ path, blob, image: true });
       }
@@ -88,8 +88,9 @@ export async function build() {
     const ws = all.filter((w) => w <= 1200).length ? all.filter((w) => w <= 1200) : [all[0]];
     const paths = {};
     for (const w of ws) {
-      const path = `assets/site/frame-${await hash(vp.versions[w])}-${w}.webp`;
-      paths[w] = path; files.push({ path, blob: vp.versions[w], image: true });
+      const blob = await asBlob(vp.versions[w]);
+      const path = `assets/site/frame-${await hash(blob)}-${w}.webp`;
+      paths[w] = path; files.push({ path, blob, image: true });
     }
     const big = ws.at(-1);
     pub.brand.visitImage = { src: paths[big], srcset: ws.map((w) => `${paths[w]} ${w}w`).join(', '), w: big, h: Math.round(vp.h * big / vp.w) };

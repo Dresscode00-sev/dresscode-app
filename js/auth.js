@@ -9,9 +9,13 @@
 //   بس اللي معاها "تفتح صور البطايق" بس هي اللي تقدر تشوف.
 // - لما صلاحية تتشال من حد أو حساب يتمسح، مفاتيح الخزنة بتتغير كلها، فاللي اتشالت منه ميقدرش يفتحها تاني.
 //
-// باقي البيانات (الحجوزات والفلوس…) الصلاحيات بتمنعها من الشاشات والزراير.
-// الحماية الكاملة ليها هتبقى على السيرفر لما نعمل المزامنة.
-import { db, uid } from './db.js';
+// باقي البيانات (الحجوزات والفلوس…) الصلاحيات بتمنعها من الشاشات والزراير،
+// ولما السحابة تبقى متوصلة السيرفر نفسه بيمنع (supabase/schema.sql).
+//
+// السحابة: كل واحدة ليها حساب على السيرفر بباسورد طويل عشوائي (u.cloud.sec)،
+// الباسورد ده مقفول بمفتاحها العام، فمحدش يفتحه غير هي برقمها السري.
+import { db, uid, onChange, setActor } from './db.js';
+import { useAccount } from './cloud.js';
 
 export const PERMS = [
   { g: 'الفساتين', icon: 'dress', items: [
@@ -126,6 +130,7 @@ let idPriv = null, idPub = null;
 const subs = new Set();
 const fire = () => subs.forEach((f) => f(me));
 export const onAuth = (fn) => { subs.add(fn); return () => subs.delete(fn); };
+setActor(() => me?.id || null);
 
 export const enabled = () => !!staff?.users?.length;
 export const user = () => me;
@@ -155,6 +160,20 @@ async function audit(ref, text) {
 const SK = 'dc.session';
 let lastAct = Date.now(), lastSaved = 0;
 function remember() { lastSaved = Date.now(); sessionStorage.setItem(SK, JSON.stringify({ id: me.id, at: lastSaved })); }
+
+// لما بيانات الموظفين تتغير من جهاز تاني (صلاحيات، حساب اتوقف، رقم اتغير) بتتطبق هنا على طول
+let reloading = null;
+async function reloadStaff() {
+  staff = await db.meta('staff', null);
+  if (!me) return fire();
+  const u = people().find((x) => x.id === me.id);
+  if (!u || u.active === false || u.pub !== me.pub) { lock(); return; }
+  const keysChanged = JSON.stringify(u.keys || {}) !== JSON.stringify(me.keys || {});
+  me = u;
+  if (keysChanged && myPriv) await openVault(myPriv);
+  fire();
+}
+onChange((name) => { if (name === 'meta-remote') reloading = (reloading || Promise.resolve()).then(reloadStaff).catch(() => {}); });
 
 export async function initAuth() {
   staff = await db.meta('staff', null);
@@ -243,12 +262,29 @@ export async function login(id, pin) {
   await audit(u.id, `دخول: ${u.name}`);
   await sealLeftovers();
   fire();
+  useAccount(u).catch(() => {});
+}
+
+// ---------- مفاتيح حسابات السحابة ----------
+// بيقفل نص بالمفتاح العام لحد (صاحبة المحل بتعمل كده لكل موظفة من غير ما تعرف رقمها)
+export async function sealFor(u, text) { return b64(await subtle.encrypt(OAEP, await pubOf(u), enc.encode(text))); }
+// بيفتح الباسورد بتاع حساب السحابة للي داخلة دلوقتي بس
+export async function mySecret() {
+  if (!me?.cloud?.sec || !myPriv) return null;
+  return dec.decode(await subtle.decrypt(OAEP, myPriv, unb64(me.cloud.sec)));
+}
+export async function setCloud(id, cloud) {
+  const u = people().find((x) => x.id === id);
+  if (!u) return;
+  u.cloud = cloud;
+  await saveStaff();
 }
 
 // بعد ما الصفحة تتعمل من الأول: نفس الموظفة بتكتب رقمها تاني عشان تفتح الخزن
 export async function unlock(pin) {
   if (!me) throw new Error('مفيش حد داخل');
   await openVault(await checkPin(me, pin));
+  useAccount(me).catch(() => {});
 }
 
 // ---------- صاحبة المحل: أول مرة ----------
@@ -289,6 +325,7 @@ export async function recover(code, newPin) {
   await saveStaff(); remember();
   await audit(o.id, 'دخول بكود الاسترجاع وتغيير الرقم السري');
   fire();
+  useAccount(o).catch(() => {});
 }
 export async function newRecoveryCode() {
   needOwner();
@@ -358,6 +395,8 @@ export async function resetPin(id, pin) {
   u.box = await lockPriv(pair.privateKey, pin);
   u.keys = {};
   for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
+  // باسورد السحابة القديم كان مقفول بالمفتاح القديم: هيتعمل حساب سحابة جديد ليها
+  if (u.cloud) u.cloud = { ...u.cloud, stale: true };
   await clearFails(u.id);
   await saveStaff();
   await audit(u.id, `رقم سري جديد لـ ${u.name}`);

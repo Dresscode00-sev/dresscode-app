@@ -1,6 +1,6 @@
 // عرض الصورة الأصلية كاملة بجودتها: زوم بالعجلة أو بالصوابع، وسحب.
 import { $ } from './ui.js';
-import { urlFor, kb } from './images.js';
+import { urlFor, kb, biggest } from './images.js';
 
 let z = 1, tx = 0, ty = 0, img, stage;
 const pts = new Map(); let pinch0 = 0, z0 = 1, drag = null;
@@ -46,9 +46,10 @@ export function openOriginal(photo, title = '') {
   wire();
   z = 1; tx = 0; ty = 0;
   img.style.transform = '';
-  img.src = urlFor(photo.original);
+  const here = photo.original instanceof Blob;
+  img.src = urlFor(here ? photo.original : biggest(photo));
   img.alt = title;
-  $('#pv-info').textContent = `الأصل: \u2066${photo.w}×${photo.h}\u2069 · ${kb(photo.originalSize)}`;
+  $('#pv-info').textContent = here ? `الأصل: \u2066${photo.w}×${photo.h}\u2069 · ${kb(photo.originalSize)}` : `أكبر نسخة (الأصل على الجهاز اللي اتصورت منه) · \u2066${Math.max(...Object.keys(photo.versions).map(Number))}\u2069 بكسل`;
   $('#pv').showModal();
   img.decode?.().catch(() => {}).then(apply);
 }

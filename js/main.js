@@ -3,8 +3,28 @@ import { $, esc, icon, ripple, reduced, modal } from './ui.js';
 import { boot } from './store.js';
 import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
+import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.5.0';
+
+// حالة المزامنة تحت في القايمة
+const SYNC = {
+  off: ['محفوظ على الجهاز', ''],
+  syncing: ['بيزامن…', 'is-busy'],
+  synced: ['متزامن مع السحابة', 'is-ok'],
+  offline: ['من غير نت · هيترفع لما يرجع', 'is-off'],
+  login: ['مستني حد يدخل برقمه', 'is-off'],
+  error: ['المزامنة واقفة', 'is-bad'],
+};
+function paintSync(s) {
+  const el = document.getElementById('sync');
+  if (!el) return;
+  const [t, cls] = SYNC[s.phase] || SYNC.off;
+  el.className = 'sync ' + cls;
+  const extra = s.phase !== 'off' && s.pending ? ` · ${s.pending} لسه` : '';
+  el.querySelector('span').textContent = t + extra;
+  el.title = s.error || '';
+}
 
 // زرار الحساب: لو صفحة قديمة من الكاش مفيهاش الزرار، البرنامج بيعمله بنفسه
 function meBtn(id) {
@@ -30,6 +50,7 @@ const NAV = [
   { id: 'money', label: 'الفلوس', icon: 'cash', perm: 'money.view' },
   { id: 'site', label: 'الموقع', icon: 'globe', perm: 'site.edit' },
   { id: 'staff', label: 'الموظفين', icon: 'shield', perm: 'staff' },
+  { id: 'cloud', label: 'السحابة', icon: 'cloud', perm: 'staff' },
   { id: 'settings', label: 'الإعدادات', icon: 'gear', perm: 'settings' },
 ];
 
@@ -47,6 +68,7 @@ const ROUTES = [
   [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
   [/^money$/, () => import('./views/money.js'), 'money.view'],
   [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
+  [/^cloud$/, () => import('./views/cloud.js'), 'staff'],
 ];
 
 const allowed = (n) => !n.perm || can(n.perm);
@@ -168,6 +190,9 @@ async function start() {
   ripple(document.body);
   await boot();
   await initAuth();
+  await initCloud();
+  onCloud(paintSync);
+  document.getElementById('sync')?.addEventListener('click', () => syncNow());
   for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => meMenu()); else meBtn(id); }
   addEventListener('hashchange', route);
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات

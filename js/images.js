@@ -89,8 +89,13 @@ export async function photosOf(dress) {
 const urls = new Map();
 export function urlFor(blob) {
   if (!blob) return '';
+  if (typeof blob === 'string') return blob; // صورة على السحابة
+  if (!(blob instanceof Blob)) return '';
   if (!urls.has(blob)) urls.set(blob, URL.createObjectURL(blob));
   return urls.get(blob);
 }
 export const thumb = (p) => urlFor(p.versions[600] || p.versions[Object.keys(p.versions)[0]] || p.original);
+// أكبر نسخة موجودة: للزوم على الأجهزة اللي الأصل مش عليها
+export const biggest = (p) => p.versions[Math.max(...Object.keys(p.versions).map(Number))];
+export const asBlob = async (v) => (v instanceof Blob ? v : (await fetch(v)).blob());
 export const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} ميجا` : `${Math.round(n / 1024)} ك.ب`);

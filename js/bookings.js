@@ -10,6 +10,7 @@
 import { db, uid } from './db.js';
 import { log, normalizePhone, settings, site, money } from './store.js';
 import { user, must } from './auth.js';
+import { nextBookingNo } from './cloud.js';
 import { today, addDays, overlaps, diffDays, fmt, rel } from './dates.js';
 
 export const BSTATUS = {
@@ -87,7 +88,12 @@ export async function searchCustomers(q) {
 export async function saveBooking(b, { isNew } = {}) {
   b.updatedAt = Date.now();
   if (!b.createdAt) b.createdAt = b.updatedAt;
-  if (!b.no) { const n = (await db.meta('bookingSeq', 1000)) + 1; await db.setMeta('bookingSeq', n); b.no = n; }
+  if (!b.no) {
+    // من السحابة لو متوصلة (عشان جهازين ميدوش نفس الرقم)، ومن غير نت من الجهاز
+    const local = (await db.meta('bookingSeq', 1000)) + 1;
+    const n = (await nextBookingNo(local)) ?? local;
+    await db.setMeta('bookingSeq', Math.max(n, local)); b.no = n;
+  }
   b.blockTo = blockEnd(b);
   await db.put('bookings', b);
   await db.setMeta('siteDirty', true); // الأيام المحجوزة بتظهر على الموقع
