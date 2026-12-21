@@ -2,7 +2,7 @@
 import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
 import { enabled, isOwner, vaultOpen, people } from '../auth.js';
 import { askPin, avatar } from '../lock.js';
-import { connected, cloudInfo, onCloud, testProject, createShop, linkDevice, unlink, syncNow, account, msg, PROJECT } from '../cloud.js';
+import { connected, cloudInfo, onCloud, testProject, createShop, linkDevice, unlink, syncNow, account, msg, shopBlocked, PROJECT } from '../cloud.js';
 
 export let title = 'السحابة';
 const when = (t) => (t ? new Date(t).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }) : '—');
@@ -51,6 +51,7 @@ function setup(el, navigate) {
         <h2 class="sec" style="margin:0">${icon('star')}أول جهاز: اربطي المحل</h2>
         <p class="hint" style="margin:0">مرة واحدة بس. كل اللي على الجهاز ده بيترفع، وبيتعمل حساب على السيرفر لكل موظفة بصلاحياتها.</p>
         ${ready ? `
+        <div class="f"><label for="cn">اسم المحل</label><input class="in" id="cn" maxlength="80" autocomplete="organization" placeholder="مثلاً: أتيليه نور"></div>
         <div class="f"><label for="ce">إيميلك</label><input class="in ltr" id="ce" type="email" autocomplete="username" placeholder="name@gmail.com"></div>
         <div class="f"><label for="cp">باسورد للسحابة</label><input class="in ltr" id="cp" type="password" autocomplete="new-password" placeholder="10 حروف وأرقام على الأقل"></div>
         <div class="f"><label for="cp2">اكتبيه تاني</label><input class="in ltr" id="cp2" type="password" autocomplete="new-password"></div>
@@ -86,6 +87,8 @@ function setup(el, navigate) {
     const out = $('#cm', el), b = $('#mk', el);
     out.textContent = '';
     const email = $('#ce', el).value.trim(), pw = $('#cp', el).value;
+    const shopName = $('#cn', el).value.trim();
+    if (!shopName) { out.textContent = 'اكتبي اسم المحل'; $('#cn', el).focus(); return; }
     if (!/^\S+@\S+\.\S+$/.test(email)) { out.textContent = 'اكتبي إيميل صح'; return; }
     if (pw.length < 10) { out.textContent = 'الباسورد لازم 10 حروف على الأقل'; return; }
     if (pw !== $('#cp2', el).value) { out.textContent = 'الباسوردين مش زي بعض'; return; }
@@ -95,8 +98,8 @@ function setup(el, navigate) {
     if (!p) return idle(b);
     try {
       b.innerHTML = '<span class="spin"></span>بعمل المحل والحسابات…';
-      await createShop({ ...p, email, password: pw, shopName: 'Dress Code' });
-      toast('المحل اتربط بالسحابة. البيانات بتترفع دلوقتي');
+      await createShop({ ...p, email, password: pw, shopName });
+      toast(shopBlocked() === 'pending' ? 'المحل اتسجل ومستني الموافقة. البيانات محفوظة على الجهاز وهتترفع أول ما يتوافق عليه' : 'المحل اتربط بالسحابة. البيانات بتترفع دلوقتي', 'info', 6000);
       render(el, [], { navigate });
     } catch (e) { out.textContent = msg(e); idle(b); }
   });
@@ -124,6 +127,8 @@ const PH = {
   synced: ['كله متزامن', 'is-ok'],
   offline: ['من غير نت', 'is-off'],
   login: ['مستني حد يدخل برقمه السري', 'is-off'],
+  pending: ['المحل مستني الموافقة', 'is-off'],
+  suspended: ['المحل موقوف', 'is-bad'],
   error: ['المزامنة واقفة', 'is-bad'],
   off: ['مش متوصلة', 'is-off'],
 };
