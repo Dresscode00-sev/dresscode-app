@@ -261,7 +261,7 @@ textarea.in{min-height:90px;resize:vertical}
 .toast.is-out{animation:tOut .3s ease forwards}
 @keyframes tIn{from{opacity:0;transform:translateY(20px) scale(.9)}}
 @keyframes tOut{to{opacity:0;transform:translateY(10px)}}
-.update{position:fixed;z-index:90;top:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;padding-inline-start:16px;border-radius:16px;background:var(--char);color:#F4ECDD;box-shadow:0 10px 30px rgba(0,0,0,.3);animation:tIn .5s var(--back)}
+.update{position:fixed;z-index:210;top:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;padding-inline-start:16px;border-radius:16px;background:var(--char);color:#F4ECDD;box-shadow:0 10px 30px rgba(0,0,0,.3);animation:tIn .5s var(--back)}
 
 /* ---------- تابات ---------- */
 .seg{display:inline-flex;padding:4px;border-radius:14px;background:var(--line2);gap:4px}
