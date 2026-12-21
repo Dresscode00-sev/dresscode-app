@@ -923,6 +923,8 @@ input.ltr{text-align:left}
 html.shell-cloud,html.shell-cloud body{background:transparent!important;overflow:hidden}
 html.shell-cloud #app,html.shell-cloud #update{display:none!important}
 html.shell-cloud .lock{display:block;background:transparent;overflow:hidden;animation:none}
+/* الفستان 600×740 بيتصغّر على قد الشباك (شاشة صغيرة أو تكبير 125%/150%) ويتوسّط: --cw-s و --cw-x من shell.js */
+html.shell-cloud .lock{inset:0 auto auto var(--cw-x,0px);width:600px;height:740px;padding:0;box-sizing:border-box;zoom:var(--cw-s,1)}
 html.shell-cloud .lk-art{display:none}
 html.shell-cloud .cwin{display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible;-webkit-app-region:drag}
 .cwin__fill{fill:url(#cwin-f);opacity:0;animation:cwFade .8s .5s forwards}
@@ -991,3 +993,12 @@ html.shell-cloud .lock__forgot{margin-top:0}
 .recbox.is-on{border-style:solid;border-color:rgba(70,193,127,.4);background:rgba(70,193,127,.06)}
 .recbox.is-on>.ic{color:#2E9B62}
 .lock__link--dark{color:var(--goldD,#9A7330);border-bottom-color:currentColor;align-self:flex-start;font-size:13.5px}
+
+/* زرار الرجوع ف"محل جديد"، وعين الرقم السري */
+.lock__back{display:inline-flex;align-self:flex-start;width:auto;align-items:center;gap:6px;border:0;background:none;padding:4px 0;margin:0 0 6px;font:600 14px var(--f-b);color:#9A7330;cursor:pointer}
+.lock__back:hover{color:#17120C}
+html.shell-cloud .lock__back{margin:0 0 2px;font-size:13px}
+.pinw{position:relative}
+.pinw .in{padding-left:38px}
+.pin__eye{position:absolute;left:4px;top:50%;transform:translateY(-50%);border:0;background:none;color:#9A8D7C;cursor:pointer;padding:6px;display:grid;border-radius:8px}
+.pin__eye.is-on,.gin__eye.is-on{color:#9A7330}
