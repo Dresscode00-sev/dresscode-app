@@ -40,6 +40,14 @@ img{max-width:100%;display:block}
 .navi em{margin-inline-start:auto;font-style:normal;font-size:11px;padding:1px 8px;border-radius:99px;background:rgba(255,255,255,.08);color:var(--mute2)}
 .navi.is-on em{background:rgba(0,0,0,.12);color:var(--char)}
 .side__foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding:8px;font-size:12px;color:var(--mute2)}
+.side__site{position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;margin-bottom:6px;padding:9px 12px;border-radius:12px;border:1px solid rgba(210,174,103,.35);color:#EBD9B0;text-decoration:none;font-size:13px;font-weight:600;transition:background .25s,border-color .25s,transform .25s var(--back)}
+.side__site .ic{width:18px;height:18px;flex:none;transition:transform .8s var(--back)}
+.side__site b{margin-inline-start:auto;font-weight:400;opacity:.7;transition:transform .25s}
+.side__site::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,240,200,.18) 50%,transparent 70%);transform:translateX(120%);transition:transform .7s}
+.side__site:hover{background:rgba(210,174,103,.1);border-color:rgba(210,174,103,.7);transform:translateY(-1px)}
+.side__site:hover .ic{transform:rotate(-20deg)}
+.side__site:hover b{transform:translate(-3px,-3px)}
+.side__site:hover::before{transform:translateX(-120%)}
 .sync{display:flex;align-items:center;gap:8px}
 .sync i{width:8px;height:8px;border-radius:50%;background:#4ADE80;box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2.4s infinite;flex:none}
 .sync{cursor:pointer}
