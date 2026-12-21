@@ -46,6 +46,7 @@ export function showEntry() {
       </section>
 
       <section class="lock__step" id="en-new" hidden>
+        <button type="button" class="lock__back" data-go="link"><span aria-hidden="true">→</span> رجوع</button>
         <h2 class="lock__h">محل <em>جديد</em></h2>
         <p class="lock__p">اعملي حسابك كصاحبة المحل، ورقم سري تدخلي بيه</p>
         <form class="glass" id="en-nf" novalidate>
@@ -78,7 +79,12 @@ export function showEntry() {
   };
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go);
-    if (e.target.closest('#en-eye')) { const p = $('#en-pw', el); p.type = p.type === 'password' ? 'text' : 'password'; }
+    const eye = e.target.closest('#en-eye');
+    if (eye) {
+      const p = $('#en-pw', el), show = p.type === 'password';
+      p.type = show ? 'text' : 'password';
+      eye.classList.toggle('is-on', show); eye.setAttribute('aria-label', show ? 'اخفي الباسورد' : 'إظهار الباسورد');
+    }
   });
   el.addEventListener('input', (e) => { const f = e.target.closest('form'); if (f) $('.glass__err', f).textContent = ''; });
 

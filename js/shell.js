@@ -10,11 +10,20 @@ export function initShell() {
   if (!shell) return;
   root.classList.add('shell');
   try { root.classList.toggle('shell-cloud', shell.mode() === 'cloud'); } catch { /* شباك قديم */ }
-  shell.onMode?.((m) => root.classList.toggle('shell-cloud', m === 'cloud'));
+  shell.onMode?.((m) => { root.classList.toggle('shell-cloud', m === 'cloud'); fit(); });
+  addEventListener('resize', fit); fit();
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-sh]'); if (!b) return;
     if (b.dataset.sh === 'close') shell.close?.(); else shell.minimize?.();
   });
+}
+// الفستان مرسوم على 600×740. لو الشاشة صغيرة أو الويندوز مكبّر الكلام (125% / 150%) أو حد كبّر الصفحة،
+// بنصغّر الفستان كله على قد الشباك ونوسّطه، عشان مفيش حاجة تطلع بره الرسمة
+function fit() {
+  if (!inCloud()) { root.style.removeProperty('--cw-s'); root.style.removeProperty('--cw-x'); return; }
+  const s = Math.min(innerWidth / 600, innerHeight / 740);
+  root.style.setProperty('--cw-s', s.toFixed(4));
+  root.style.setProperty('--cw-x', (Math.max(0, innerWidth - 600 * s) / 2 / s).toFixed(1) + 'px');
 }
 // حد دخل: شباك السحابة بيتقفل والبرنامج بيفتح في شباكه العادي
 export function opened() { if (inCloud()) shell?.opened?.(); }

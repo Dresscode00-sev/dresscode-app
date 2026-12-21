@@ -175,9 +175,19 @@ async function forgot(u) {
   });
 }
 // خانتين للرقم السري (الرقم وتأكيده)
+// العين جنب الرقم السري: بتظهر الخانتين مع بعض وتخبيهم
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="18" height="18" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pin-eye]'); if (!b) return;
+  const ins = [1, 2].map((n) => document.getElementById(b.dataset.pinEye + n)).filter(Boolean);
+  const show = ins[0]?.type === 'password';
+  ins.forEach((i) => { i.type = show ? 'text' : 'password'; });
+  b.classList.toggle('is-on', show); b.setAttribute('aria-pressed', String(show));
+  b.setAttribute('aria-label', show ? 'اخفي الرقم' : 'إظهار الرقم');
+});
 export const pinFields = (id, label = 'الرقم السري') => `
   <div class="fgrid">
-    <div class="f"><label for="${id}1">${label} <span class="hint">${PIN_LEN} أرقام</span></label><input class="in in--ltr in--pin" id="${id}1" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="new-password"></div>
+    <div class="f"><label for="${id}1">${label} <span class="hint">${PIN_LEN} أرقام</span></label><div class="pinw"><input class="in in--ltr in--pin" id="${id}1" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="new-password"><button type="button" class="pin__eye" data-pin-eye="${id}" aria-label="إظهار الرقم" aria-pressed="false">${EYE}</button></div></div>
     <div class="f"><label for="${id}2">اكتبيه تاني</label><input class="in in--ltr in--pin" id="${id}2" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="new-password"></div>
   </div>`;
 export function readPins(box, id) {

@@ -7,7 +7,7 @@ import { showEntry, closeEntry } from './entry.js';
 import { initShell, opened } from './shell.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.3';
+export const VERSION = '0.5.4';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
