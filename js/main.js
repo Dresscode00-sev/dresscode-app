@@ -5,7 +5,7 @@ import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.5.2';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
