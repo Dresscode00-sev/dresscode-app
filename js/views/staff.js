@@ -3,9 +3,10 @@ import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
 import { db } from '../db.js';
 import {
   enabled, user, people, vaultOpen, setupOwner, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
-  newRecoveryCode, lock, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
+  newRecoveryCode, acctRecovery, bindAccount, lock, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
 } from '../auth.js';
 import { avatar, pinFields, readPins, askPin, changePinModal } from '../lock.js';
+import { connected, cloudInfo, checkOwnerLogin } from '../cloud.js';
 
 export let title = 'الموظفين';
 const when = (t) => (t ? new Date(t).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'لسه مدخلتش');
@@ -63,7 +64,7 @@ function setup(el, navigate) {
 }
 
 // كود الاسترجاع: بيظهر مرة واحدة بس
-function showCode(code, first) {
+export function showCode(code, first) {
   return modal(`
     <h3 class="modal__t">${icon('key')} كود الاسترجاع</h3>
     <p class="modal__p">${first ? 'لو نسيتي رقمك السري، الكود ده هو الطريقة الوحيدة ترجعي بيها. من غيره صور البطايق المتشفرة مش هتتفتح تاني.' : 'الكود القديم مبقاش شغال. احتفظي بالجديد ده بداله.'}</p>
@@ -129,6 +130,12 @@ async function list(el, navigate) {
         <button class="btn btn--ghost btn--sm" id="rec">${icon('shield')}كود استرجاع جديد</button>
         <button class="btn btn--dark btn--sm" id="lk">${icon('lock')}قفّلي دلوقتي</button>
       </div>
+      <div class="recbox ${acctRecovery() ? 'is-on' : ''}">
+        ${icon('shield')}
+        <div><b>لو نسيتي رقمك السري</b>
+          <span class="hint">${acctRecovery() ? `تقدري ترجعي بإيميل وباسورد حساب المحل (${esc(acctRecovery())}).` : connected() ? 'اربطيه بحساب المحل، فترجعي بالإيميل والباسورد بدل الكود.' : 'دلوقتي بكود الاسترجاع بس. لما تربطي البرنامج بالسحابة، تقدري ترجعي بحساب المحل.'}</span></div>
+        ${connected() ? `<button class="btn btn--ghost btn--sm" id="bind">${acctRecovery() ? 'حدّثيه' : 'اربطيه'}</button>` : ''}
+      </div>
     </section>
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('info')}الحماية بتغطي إيه</h2>
@@ -151,6 +158,25 @@ async function list(el, navigate) {
     await showCode(await newRecoveryCode(), false);
   };
   $('#lk', el).onclick = () => lock();
+  $('#bind', el)?.addEventListener('click', async () => {
+    const ok = await modal(`<h3 class="modal__t">${icon('shield')} الاسترجاع بحساب المحل</h3>
+      <p class="modal__p">اكتبي باسورد حساب المحل. لو نسيتي رقمك السري بعد كده، ترجعي بيه (حتى من غير نت). لو غيّرتي باسورد الحساب، ارجعي هنا وحدّثيه.</p>
+      <div class="stack" style="gap:12px">
+        <div class="f"><label for="be">الإيميل</label><input class="in in--ltr" id="be" type="email" value="${esc(cloudInfo()?.email || '')}" autocomplete="username"></div>
+        <div class="f"><label for="bw">الباسورد</label><input class="in in--ltr" id="bw" type="password" autocomplete="current-password"></div>
+        <p class="hint bad" id="bm" style="margin:0;min-height:1.3em"></p>
+      </div>
+      <div class="modal__acts"><button class="btn btn--gold" data-ok>اربطيه</button><button class="btn btn--ghost" data-no>لأ</button></div>`, (box, done) => {
+      setTimeout(() => $('#bw', box).focus(), 30);
+      $('[data-no]', box).onclick = () => done(false);
+      $('[data-ok]', box).onclick = async () => {
+        const b = $('[data-ok]', box); b.disabled = true; b.textContent = 'بتأكد…';
+        try { await checkOwnerLogin($('#be', box).value, $('#bw', box).value); await bindAccount($('#be', box).value, $('#bw', box).value); done(true); }
+        catch (err) { $('#bm', box).textContent = err.message; b.disabled = false; b.textContent = 'اربطيه'; }
+      };
+    });
+    if (ok) { toast('تمام، الاسترجاع بقى بحساب المحل'); list(el, navigate); }
+  });
 }
 
 // ---------- موظفة (جديدة أو تعديل) ----------
