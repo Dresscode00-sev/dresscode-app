@@ -217,8 +217,9 @@ async function start() {
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   onAuth(() => gate());
   startIdle();
+  // قبل الدخول: عشان الجهاز الجديد يشتغل أوفلاين ويجيله التحديث وهو لسه على شاشة الدخول
+  registerSW().catch(() => {});
   await gate();
-  registerSW();
   try { await navigator.storage?.persist?.(); } catch {}
 }
 
@@ -235,8 +236,10 @@ async function registerSW() {
     const w = reg.installing;
     w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); });
   });
+  // أول زيارة مفيش نسخة قديمة: منعملش ريفرش عشان مايمسحش اللي بتكتبه في شاشة الدخول
+  const hadOld = !!navigator.serviceWorker.controller;
   let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld && !reloaded) { reloaded = true; location.reload(); } });
   setInterval(() => reg.update(), 30 * 60 * 1000);
 }
 
