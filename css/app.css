@@ -41,7 +41,13 @@ img{max-width:100%;display:block}
 .navi.is-on em{background:rgba(0,0,0,.12);color:var(--char)}
 .side__foot{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding:8px;font-size:12px;color:var(--mute2)}
 .sync{display:flex;align-items:center;gap:8px}
-.sync i{width:8px;height:8px;border-radius:50%;background:#4ADE80;box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2.4s infinite}
+.sync i{width:8px;height:8px;border-radius:50%;background:#4ADE80;box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2.4s infinite;flex:none}
+.sync{cursor:pointer}
+.sync.is-ok i{background:var(--gold);box-shadow:0 0 0 0 rgba(210,174,103,.6)}
+.sync.is-busy i{background:var(--gold2);animation:spinDot 1s linear infinite;border-radius:2px}
+.sync.is-off i{background:#A69D91;animation:none}
+.sync.is-bad i{background:#FF8A7A;animation:pulse 1.2s infinite}
+@keyframes spinDot{to{transform:rotate(360deg)}}
 @keyframes pulse{70%{box-shadow:0 0 0 8px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
 .top,.tabbar{display:none}
 
@@ -781,3 +787,40 @@ html.locked,html.locked body{overflow:hidden}
   .protect{flex-wrap:wrap}.protect .btn{width:100%}
 }
 @media (prefers-reduced-motion:reduce){.lock,.lock *,.app.is-locked{animation:none!important;transition:none!important}}
+/* ================= السحابة ================= */
+.ltr{direction:ltr;unicode-bidi:isolate}
+input.ltr{text-align:left}
+.pill--ok{background:var(--okB);color:var(--ok)}
+.pill--warn{background:var(--warnB);color:var(--warn)}
+.pill .ic{width:14px;height:14px}
+.callout--warn{background:var(--warnB);border-color:#F4D9A6;color:#7A4600;align-items:center}
+.callout--warn .ic{color:var(--warn)}
+.spin{display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid currentColor;border-inline-end-color:transparent;animation:spinDot .7s linear infinite;flex:none}
+.cl-hero .sx-hero__ic{animation:logoIn .7s var(--back) both,floaty 5s ease-in-out 1s infinite}
+@keyframes floaty{50%{transform:translateY(-5px)}}
+.cl-how{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--ivory)}
+.cl-how summary{cursor:pointer;font-weight:700;color:var(--goldD)}
+.cl-how ol{margin:10px 0 6px;padding-inline-start:20px;display:grid;gap:4px}
+.cl-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.cl-opt{position:relative;overflow:hidden}
+.cl-opt__n{position:absolute;inset:-18px -6px auto auto;font:italic 600 110px/1 'Playfair Display',serif;color:var(--line2);pointer-events:none;z-index:0}
+.cl-opt > *:not(.cl-opt__n){position:relative;z-index:1}
+.cl-state{display:flex;gap:18px;align-items:center}
+.cl-state__b{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.cl-state__b > b{font-family:var(--f-d);font-size:20px}
+.cl-state__b small{color:var(--mute)}
+.cl-nums{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.cl-nums span{display:flex;align-items:baseline;gap:6px;padding:6px 12px;border-radius:12px;background:var(--ivory);font-size:13px;color:var(--mute)}
+.cl-nums b{font:600 20px/1 var(--f-l);color:var(--ink)}
+.cl-orb{position:relative;flex:none;width:72px;height:72px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 30% 30%,#2E2822,#121110);color:var(--gold)}
+.cl-orb .ic{width:32px;height:32px;position:relative;z-index:1}
+.cl-orb i{position:absolute;inset:-4px;border-radius:50%;border:2px solid transparent}
+.cl-orb.is-ok i{border-color:var(--gold);animation:orbOk 2.6s ease-out infinite}
+.cl-orb.is-busy i{border-top-color:var(--gold2);border-right-color:var(--gold2);animation:spinDot 1s linear infinite}
+.cl-orb.is-off{color:var(--mute2)}
+.cl-orb.is-bad{color:#FF8A7A}.cl-orb.is-bad i{border-color:#FF8A7A}
+@keyframes orbOk{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.35);opacity:0}}
+.cl-team{display:grid;gap:8px}
+.cl-mem{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;border:1px solid var(--line2)}
+.cl-mem b{flex:1}
+@media (max-width:600px){.cl-state{flex-direction:column;text-align:center}.cl-nums{justify-content:center}}
