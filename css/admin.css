@@ -20,6 +20,8 @@ button{font:inherit;cursor:pointer}
 .ad-brand img{border-radius:12px}
 .ad-brand b{display:block;font-family:var(--f-l);font-style:italic;font-size:21px;line-height:1.1;background:var(--goldG);-webkit-background-clip:text;background-clip:text;color:transparent}
 .ad-brand small{display:block;color:#bdb3a5;font-size:12.5px;letter-spacing:.3px}
+.ad-top__r{display:flex;align-items:center;gap:10px}
+.ad-top a.ad-btn{text-decoration:none}
 .ad-me{display:flex;align-items:center;gap:12px;font-size:13.5px;color:#d9cfc1;direction:ltr}
 .ad-me span{max-width:38vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ad-top .ad-btn--ghost{color:#fff;border-color:rgba(255,255,255,.22)}

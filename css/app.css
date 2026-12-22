@@ -926,7 +926,7 @@ html.shell-cloud .lock{display:block;background:transparent;overflow:hidden;anim
 /* الفستان 600×740 بيتصغّر على قد الشباك (شاشة صغيرة أو تكبير 125%/150%) ويتوسّط: --cw-s و --cw-x من shell.js */
 html.shell-cloud .lock{inset:0 auto auto var(--cw-x,0px);width:600px;height:740px;padding:0;box-sizing:border-box;zoom:var(--cw-s,1)}
 html.shell-cloud .lk-art{display:none}
-html.shell-cloud .cwin{display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible;-webkit-app-region:drag}
+html.shell-cloud .cwin{display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .cwin__fill{fill:url(#cwin-f);opacity:0;animation:cwFade .8s .5s forwards}
 .cwin__line,.cwin__hang,.cwin__belt{fill:none;stroke:url(#cwin-g);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;animation:cwDraw 1.6s var(--ease) forwards}
 .cwin__hang{stroke-width:2}
@@ -935,13 +935,12 @@ html.shell-cloud .cwin{display:block;position:absolute;inset:0;width:100%;height
 @keyframes cwDraw{to{stroke-dashoffset:0}}
 @keyframes cwFade{to{opacity:1}}
 @keyframes cwTw{0%,100%{opacity:0}50%{opacity:1}}
-html.shell-cloud .cwin__bar{display:flex;gap:6px;position:absolute;top:200px;left:269px;z-index:3;-webkit-app-region:no-drag;opacity:0;animation:cwFade .5s 1s forwards}
+html.shell-cloud .cwin__bar{display:flex;gap:6px;position:absolute;top:200px;left:269px;z-index:3;opacity:0;animation:cwFade .5s 1s forwards}
 .cwin__bar button{width:28px;height:28px;border-radius:50%;border:1px solid #E8DDCB;background:#fff;color:#6F6355;font-size:16px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:background .2s,color .2s}
 .cwin__bar button:hover{background:#F3ECE0;color:#17120C}
 .cwin__bar button[data-sh=close]:hover{background:#C2413A;border-color:#C2413A;color:#fff}
 html.shell-cloud .lock__side{position:static;display:block;padding:0;overflow:visible}
 html.shell-cloud .lock__in{position:absolute;z-index:2;top:300px;left:130px;width:340px;animation:lkUp .8s 1.1s var(--ease) both}
-html.shell-cloud .lock__in *{-webkit-app-region:no-drag}
 /* اللوجو في صدر الفستان */
 html.shell-cloud .lkb{position:absolute;top:-194px;left:90px;width:160px;flex-direction:column;gap:4px;margin:0;animation-delay:.8s}
 html.shell-cloud .lkb img{width:46px;height:46px}
