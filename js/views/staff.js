@@ -3,7 +3,7 @@ import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
 import { db } from '../db.js';
 import {
   enabled, user, people, vaultOpen, setupOwner, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
-  newRecoveryCode, acctRecovery, bindAccount, lock, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
+  newRecoveryCode, acctRecovery, bindAccount, lock, disableProtection, soloName, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
 } from '../auth.js';
 import { avatar, pinFields, readPins, askPin, changePinModal } from '../lock.js';
 import { connected, cloudInfo, checkOwnerLogin } from '../cloud.js';
@@ -41,7 +41,7 @@ function setup(el, navigate) {
     <section class="card st stack" style="gap:14px">
       <h2 class="sec" style="margin:0">${icon('star')}ابدئي بحسابك إنتي</h2>
       <p class="hint" style="margin:0">إنتي صاحبة المحل: معاكي كل الصلاحيات، وإنتي بس اللي تضيفي موظفين.</p>
-      <div class="f"><label for="on">اسمك</label><input class="in" id="on" placeholder="مثلاً: مدام هبة" autocomplete="off"></div>
+      <div class="f"><label for="on">اسمك</label><input class="in" id="on" placeholder="مثلاً: مدام هبة" autocomplete="off" value="${esc(soloName())}"></div>
       ${pinFields('op', 'رقمك السري')}
       <p class="hint" style="margin:0">اختاري رقم محدش يعرفه، ومش تاريخ ميلادك. هتكتبيه كل ما تفتحي البرنامج.</p>
       <p class="hint bad" id="om" style="margin:0;min-height:1.3em"></p>
@@ -130,6 +130,7 @@ async function list(el, navigate) {
         <button class="btn btn--ghost btn--sm" id="rec">${icon('shield')}كود استرجاع جديد</button>
         <button class="btn btn--dark btn--sm" id="lk">${icon('lock')}قفّلي دلوقتي</button>
       </div>
+      ${all.length === 1 && !connected() ? `<p class="hint" style="margin:0">إنتي لوحدك ومفيش سحابة؟ تقدري تشيلي الرقم السري والبرنامج يفتح على طول. <button type="button" class="lock__link" id="nopin">شيلي الرقم السري</button></p>` : ''}
       <div class="recbox ${acctRecovery() ? 'is-on' : ''}">
         ${icon('shield')}
         <div><b>لو نسيتي رقمك السري</b>
@@ -158,6 +159,10 @@ async function list(el, navigate) {
     await showCode(await newRecoveryCode(), false);
   };
   $('#lk', el).onclick = () => lock();
+  $('#nopin', el)?.addEventListener('click', async () => {
+    if (!(await confirmBox('تشيلي الرقم السري؟', 'البرنامج هيفتح لأي حد ماسك الجهاز من غير رقم، وصور البطايق هتتحفظ على الجهاز من غير تشفير. تقدري ترجعي تحميه في أي وقت من هنا.', { ok: 'كمّلي', tone: 'gold' }))) return;
+    if (await askPin('اكتبي رقمك السري عشان تشيليه', (pin) => disableProtection(pin, connected()))) { toast('اتشال. البرنامج بيفتح من غير رقم دلوقتي'); navigate(''); }
+  });
   $('#bind', el)?.addEventListener('click', async () => {
     const ok = await modal(`<h3 class="modal__t">${icon('shield')} الاسترجاع بحساب المحل</h3>
       <p class="modal__p">اكتبي باسورد حساب المحل. لو نسيتي رقمك السري بعد كده، ترجعي بيه (حتى من غير نت). لو غيّرتي باسورد الحساب، ارجعي هنا وحدّثيه.</p>

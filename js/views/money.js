@@ -20,7 +20,7 @@ export async function render(el) {
 
   el.innerHTML = `
   <div class="head">
-    <div><h1>الفلوس</h1><p>الدخل لوحده، والتأمينات لوحدها، وكل حركة ليها أصل.</p></div>
+    <div><h1>الفلوس</h1><p>${can('money.view') ? 'الدخل لوحده، والتأمينات لوحدها، وكل حركة ليها أصل.' : 'سجّلي المصاريف والسحب وعدّ الدرج.'}</p></div>
     <div class="head__acts">
       ${can('money.count') ? `<button class="btn btn--ghost" id="box">${icon('cash')}عدّي الدرج</button>` : ''}
       ${can('money.withdraw') ? `<button class="btn btn--ghost" id="wd">${icon('upload')}سحب أو إيداع</button>` : ''}
@@ -43,7 +43,29 @@ export async function render(el) {
     return esc([p.category, p.note].filter(Boolean).join(' · ') || '');
   };
 
+  // من غير "تشوف الفلوس": الموظفة تسجّل مصروف أو سحب أو تعدّ الدرج بس، وتشوف حركاتها هي النهارده.
+  // العدّ بيبقى "أعمى": متعرفش المفروض يبقى كام، فميبقاش سهل تغطّي على فرق.
+  const full = can('money.view');
+  function paintMine() {
+    $('#per', el).innerHTML = '';
+    const mine = L.pays.filter((p) => p.manual && p.byId === me?.id && new Date(p.at).toDateString() === new Date().toDateString()).sort((a, b) => b.at - a.at);
+    const myCounts = counts.filter((c) => c.byId === me?.id && new Date(c.at).toDateString() === new Date().toDateString());
+    $('#body', el).innerHTML = `
+    <section class="card st">
+      <h2 class="sec">${icon('clock')}اللي سجلتيه النهارده <small>${mine.length + myCounts.length}</small></h2>
+      ${mine.length || myCounts.length ? `<div class="ledger">${mine.map((p) => { const k = KIND[p.kind];
+        return `<div class="lrow st lrow--${k.group}"><span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : 'cash')}</span>
+          <div class="lrow__b"><b>${esc(k.label)}${p.category ? ` · ${esc(p.category)}` : ''}</b><small>${esc(p.note || '')}</small></div>
+          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${new Date(p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
+          <button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button></div>`; }).join('')}
+        ${myCounts.map((c) => `<div class="lrow st"><span class="lrow__ic">${icon('check')}</span><div class="lrow__b"><b>عدّ ${esc(c.method)}</b><small>${esc(c.note || '')}</small></div><div class="lrow__e"><b>${m(c.counted)}</b><small>${new Date(c.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</small></div></div>`).join('')}</div>`
+        : `<div class="empty">${icon('cash')}<p>لسه مسجلتيش حاجة النهارده.</p></div>`}
+      <p class="hint" style="margin:12px 0 0">الحسابات والدخل بتظهر لصاحبة المحل واللي معاها صلاحية "تشوف الفلوس" بس.</p>
+    </section>`;
+    stagger(el);
+  }
   function paint() {
+    if (!full) return paintMine();
     const per = P.find((x) => x.id === state.p);
     const T = periodTotals(L.pays, per.from, per.to);
     const B = balances(L.pays, s.methods);
@@ -169,10 +191,10 @@ export async function render(el) {
     const B = balances(L.pays, s.methods);
     const r = await modal(`
       <h3 class="modal__t">${icon('cash')}عدّي الدرج</h3>
-      <p class="modal__p">عدّي الفلوس اللي في إيدك واكتبيها، والبرنامج هيقولك لو في فرق عن المتسجل.</p>
+      <p class="modal__p">${full ? 'عدّي الفلوس اللي في إيدك واكتبيها، والبرنامج هيقولك لو في فرق عن المتسجل.' : 'عدّي الفلوس اللي في إيدك واكتبيها. صاحبة المحل هي اللي بتراجع الفرق.'}</p>
       <div class="stack" style="gap:12px">
         <div class="f"><label for="cm">بتعدّي إيه</label><select class="in" id="cm">${s.methods.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
-        <div class="wallet"><span>المفروض يبقى موجود</span><b id="cx"></b></div>
+        ${full ? '<div class="wallet"><span>المفروض يبقى موجود</span><b id="cx"></b></div>' : ''}
         <div class="f"><label for="cc">اتعدّ فعلاً</label><div class="money"><input class="in" id="cc" inputmode="numeric" autocomplete="off"><em>${s.currency}</em></div></div>
         <div class="calc" id="cd" hidden></div>
         <div class="f"><label for="cn">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="cn"></div>
@@ -181,9 +203,9 @@ export async function render(el) {
     (box, done) => {
       const upd = () => {
         const mth = $('#cm', box).value, exp = B.by[mth] || 0, got = num($('#cc', box).value);
-        $('#cx', box).textContent = m(exp);
-        const d = $('#cd', box); d.hidden = got == null;
-        if (got != null) { const diff = got - exp; d.className = 'calc' + (diff ? ' calc--bad' : ' calc--ok'); d.innerHTML = diff === 0 ? `${icon('check')}مظبوط بالظبط` : diff > 0 ? `${icon('info')}في زيادة ${m(diff)} عن المتسجل. يمكن في فلوس دخلت ومتسجلتش.` : `${icon('alert')}ناقص ${m(-diff)}. راجعي المصاريف والسحب اللي متسجلش.`; }
+        if (full) $('#cx', box).textContent = m(exp);
+        const d = $('#cd', box); d.hidden = !full || got == null;
+        if (full && got != null) { const diff = got - exp; d.className = 'calc' + (diff ? ' calc--bad' : ' calc--ok'); d.innerHTML = diff === 0 ? `${icon('check')}مظبوط بالظبط` : diff > 0 ? `${icon('info')}في زيادة ${m(diff)} عن المتسجل. يمكن في فلوس دخلت ومتسجلتش.` : `${icon('alert')}ناقص ${m(-diff)}. راجعي المصاريف والسحب اللي متسجلش.`; }
         return { method: mth, expected: exp, counted: got };
       };
       upd();
@@ -191,7 +213,7 @@ export async function render(el) {
       $('[data-no]', box).onclick = () => done(null);
       $('[data-ok]', box).onclick = async () => { const v = upd(); if (v.counted == null) { $('#cc', box).focus(); return; } done(await saveCount({ ...v, note: $('#cn', box).value.trim() })); };
     });
-    if (r) { counts = await drawerCounts(); paint(); toast(r.diff ? `اتسجل العدّ: ${r.diff < 0 ? 'ناقص' : 'زيادة'} ${m(Math.abs(r.diff))}` : 'الدرج مظبوط ✓', r.diff ? 'info' : 'ok', 3500); }
+    if (r) { counts = await drawerCounts(); paint(); toast(!full ? 'اتسجل العدّ' : r.diff ? `اتسجل العدّ: ${r.diff < 0 ? 'ناقص' : 'زيادة'} ${m(Math.abs(r.diff))}` : 'الدرج مظبوط ✓', r.diff && full ? 'info' : 'ok', 3500); }
   });
 
   let t;

@@ -4,7 +4,7 @@ import { db, uid } from '../db.js';
 import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
 import {
   BSTATUS, PAY, isActive, isLate, pickupMissed, blockEnd, summary, paymentsOf, addPayment, saveBooking,
-  findOrCreateCustomer, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings,
+  findOrCreateCustomer, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress,
 } from '../bookings.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
@@ -275,7 +275,10 @@ async function form(el, b, q, navigate) {
         alter: f.alter.trim(), notes: f.notes.trim(), status: b?.status || 'reserved',
       };
       if (isNew) rec.id = uid();
+      const oldDress = b?.dressId;
       const saved = await saveBooking(rec, { isNew });
+      // الفستان اتغير في التعديل: الفستان القديم يرجع متاح لو مبقاش عليه حجز قريب
+      if (oldDress && oldDress !== saved.dressId) await syncDress(oldDress);
       if (isNew && f.paidNow) await addPayment(saved, f.kind === 'sale' ? 'sale' : 'rent', f.paidNow, f.method, 'عربون');
       dirty = false;
       toast(isNew ? `اتسجل حجز #${saved.no}` : 'اتحفظ التعديل');
@@ -516,14 +519,18 @@ async function detail(el, b0, q, navigate) {
     });
     if (!r) return;
     await receive(b, r);
-    toast(r.deduction > cur.m.insHeld ? 'الفستان رجع، واتسجلت مديونية على العميلة' : 'الفستان رجع بالسلامة');
+    toast(r.deduction > cur.m.insHeld ? 'الفستان رجع، واتسجلت مديونية على العميلة'
+      : r.result === 'damaged' ? `الفستان رجع وفيه تلف${r.deduction ? ` · اتخصم ${money(r.deduction)} من التأمين` : ''}`
+      : r.deduction ? `الفستان رجع · اتخصم ${money(r.deduction)} من التأمين` : 'الفستان رجع بالسلامة', r.result === 'damaged' ? 'info' : 'ok', 3500);
     cur = await paint();
   }
 
   // ---------- دفعة ----------
   async function doPay(kindDefault) {
     const { m } = cur, sale = b.kind === 'sale';
-    const kinds = sale ? ['sale', 'refund'] : ['rent', 'ins_in', 'damage', 'ins_out', 'refund'];
+    // الفلوس الخارجة: رد التأمين لصلاحية التسليم والاستلام، ورد الفلوس لصلاحية الإلغاء
+    const kinds = (sale ? ['sale', 'refund'] : ['rent', 'ins_in', 'damage', 'ins_out', 'refund'])
+      .filter((k) => (k === 'refund' ? can('booking.cancel') : k === 'ins_out' ? can('booking.handover') : true));
     const def = kindDefault || (m.due ? (sale ? 'sale' : 'rent') : m.debt ? 'damage' : m.insMissing && b.status !== 'returned' ? 'ins_in' : kinds[0]);
     const guess = (k) => ({ rent: m.due, sale: m.due, ins_in: m.insMissing, damage: m.debt, ins_out: Math.max(0, m.insHeld) }[k] || '');
     const r = await modal(`<h3 class="modal__t">سجّلي دفعة</h3>
@@ -536,7 +543,13 @@ async function detail(el, b0, q, navigate) {
       <div class="modal__acts" style="margin-top:16px"><button class="btn btn--gold" data-ok>${icon('check')}سجّلي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
     (box, done) => {
       $('#pk', box).onchange = (e) => { $('#pa', box).value = guess(e.target.value); };
-      $('[data-ok]', box).onclick = () => { const a = num($('#pa', box).value); if (!a) { toast('اكتبي المبلغ', 'bad'); return; } done({ kind: $('#pk', box).value, amount: a, method: $('#mm', box).value, note: $('#pn', box).value.trim() }); };
+      $('[data-ok]', box).onclick = () => {
+        const a = num($('#pa', box).value), k = $('#pk', box).value;
+        if (!a) { toast('اكتبي المبلغ', 'bad'); return; }
+        if (k === 'ins_out' && a > Math.max(0, m.insHeld)) { toast(`التأمين اللي معانا ${money(Math.max(0, m.insHeld), s.currency)} بس`, 'bad'); return; }
+        if (k === 'refund' && a > m.paid) { toast(`العميلة دافعة ${money(m.paid, s.currency)} بس`, 'bad'); return; }
+        if ((k === 'rent' || k === 'sale') && a > m.due) { toast(`الباقي ${money(m.due, s.currency)} بس. لو السعر اتغير عدّلي الحجز الأول`, 'bad'); return; }
+        done({ kind: $('#pk', box).value, amount: a, method: $('#mm', box).value, note: $('#pn', box).value.trim() }); };
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
