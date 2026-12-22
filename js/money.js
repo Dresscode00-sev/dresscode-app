@@ -114,7 +114,7 @@ export async function deleteManual(p) {
 // عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
 export async function saveCount({ method, expected, counted, note }) {
   must('money.count');
-  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note, by: user()?.name || 'الأدمن' };
+  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));

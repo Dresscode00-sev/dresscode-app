@@ -90,8 +90,9 @@ export async function saveBooking(b, { isNew } = {}) {
   if (!b.createdAt) b.createdAt = b.updatedAt;
   if (!b.no) {
     // من السحابة لو متوصلة (عشان جهازين ميدوش نفس الرقم)، ومن غير نت من الجهاز
-    const local = (await db.meta('bookingSeq', 1000)) + 1;
-    const n = (await nextBookingNo(local)) ?? local;
+    const last = await db.meta('bookingSeq', 1000), local = last + 1;
+    // السيرفر بيدّي الرقم اللي بعد أكبر رقم يعرفه (أو بعد last لو الجهاز شاف رقم أكبر وهو أوفلاين)
+    const n = (await nextBookingNo(last)) ?? local;
     await db.setMeta('bookingSeq', Math.max(n, local)); b.no = n;
   }
   b.blockTo = blockEnd(b);

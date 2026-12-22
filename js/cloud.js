@@ -11,7 +11,8 @@ import { db, STORES, LOCAL_META, onChange } from './db.js';
 import * as A from './auth.js';
 
 const STAFF_DOMAIN = 'staff.dresscode.app';
-export { PROJECT } from './project.js';
+import { PROJECT } from './project.js';
+export { PROJECT };
 const LIB = new URL('./vendor/supabase.js', import.meta.url).href;
 
 let cfg = null;      // meta 'cloud' (على الجهاز ده بس): { url, key, shopId, shopName, email, cursors, costs }
@@ -218,7 +219,13 @@ async function apply(r, pend, touched) {
   if (!STORES.includes(r.store) || pend.has(r.store + ':' + r.id)) return;
   if (r.store === 'meta' && LOCAL_META.has(r.id)) return;
   if (r.deleted) await db.delRemote(r.store, r.id);
-  else await db.putRemote(r.store, await fromRow(r.store, r.id, r.data));
+  else {
+    const rec = await fromRow(r.store, r.id, r.data);
+    // السطر لازم يبقى عليه رقمه زي ما هو على السيرفر (سطر بايظ ميوقفش المزامنة)
+    if (!rec || typeof rec !== 'object') return;
+    if (r.store !== 'meta') rec.id = r.id;
+    await db.putRemote(r.store, rec);
+  }
   touched.add(r.store);
 }
 async function pullFrom(cur, only) {
@@ -231,7 +238,9 @@ async function pullFrom(cur, only) {
     const { data, error } = await q;
     if (error) throw error;
     for (const r of data) {
-      await apply(r, pend, touched);
+      // سطر واحد بايظ (أو صورة بطاقة مش موجودة على السيرفر) ميوقفش المزامنة كلها: بيتساب ويكمل
+      try { await apply(r, pend, touched); }
+      catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError/i.test(e?.message || '')) throw e; console.warn('سطر اتساب في المزامنة', r.store, r.id, e); set({ note: 'في حاجة على السيرفر مقدرتش تنزل، والباقي اتزامن عادي' }); }
       if (r.store === 'meta' && (r.id === 'staff' || r.id === 'vault')) staffCh = true;
       cur = r.seq;
     }
@@ -270,6 +279,7 @@ async function run() {
   try {
     if (!navigator.onLine) { await counts(); set({ phase: 'offline' }); return; }
     await client();
+    if (A.enabled() && !A.user()) { await counts(); set({ phase: 'login' }); return; }
     // كل دورة بتتأكد إن الحساب لسه شغال (صاحبة المحل ممكن تكون وقفته من جهاز تاني)
     acct = await whoami();
     if (!acct && blocked) { await counts(); set({ phase: blocked, error: '' }); return; }
@@ -291,11 +301,24 @@ async function run() {
 }
 
 function live() {
+  if (!sb || !cfg?.shopId) return;
   if (chan) sb.removeChannel(chan);
   chan = sb.channel('dc-' + cfg.shopId)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'records', filter: `shop_id=eq.${cfg.shopId}` }, () => kick(400))
     .subscribe();
 }
+
+// البرنامج اتقفل: الجهاز بيخرج من حساب السيرفر، فمفيش "مفتاح" لحد متساب على جهاز مقفول
+// (حد فاهم كان ممكن ياخده من المتصفح ويوصل للسيرفر بصلاحيات اللي كانت داخلة). أول ما حد يدخل برقمه بيرجع.
+// (بيتسجل في initCloud: auth.js وcloud.js بيستوردوا بعض، فمينفعش يتعمل وقت تحميل الملف)
+let authHooked = false;
+const onLocked = (u) => {
+  if (u || !sb || !connected()) return;
+  sb.auth.signOut({ scope: 'local' }).catch(() => {});
+  acct = null;
+  if (chan) { sb.removeChannel(chan); chan = null; }
+  set({ phase: 'login', error: '' });
+};
 
 let started = false;
 function start() {
@@ -321,10 +344,16 @@ function start() {
 }
 
 export async function initCloud() {
+  if (!authHooked) { authHooked = true; A.onAuth(onLocked); }
   cfg = await db.meta('cloud', null);
   if (!connected()) { set({ phase: 'off' }); return; }
   set({ phase: 'syncing' });
-  try { await client(); if (navigator.onLine) acct = await whoami(); } catch { /* هيجرب تاني في الدورة */ }
+  try {
+    await client();
+    // البرنامج فتح مقفول: أي حساب سيرفر متساب من قبل كده بيتقفل لحد ما حد يدخل برقمه
+    if (A.enabled() && !A.user()) { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); set({ phase: 'login' }); }
+    else if (navigator.onLine) acct = await whoami();
+  } catch { /* هيجرب تاني في الدورة */ }
   start();
 }
 
@@ -458,11 +487,11 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   await signIn(email.trim(), password, false);
   const a = await whoami();
   if (!a && blocked) {
-    await sb.auth.signOut(); cfg = null;
+    await sb.auth.signOut({ scope: 'local' }); cfg = null;
     throw new Error(blocked === 'pending' ? 'المحل لسه مستني الموافقة. أول ما يتوافق عليه تقدري تدخلي من هنا' : 'المحل ده موقوف دلوقتي. كلمي الدعم');
   }
-  if (!a) { await sb.auth.signOut(); cfg = null; throw new Error('الحساب ده مش مربوط بمحل على المشروع ده'); }
-  if (a.role !== 'owner') { await sb.auth.signOut(); cfg = null; throw new Error('ربط جهاز جديد لصاحبة المحل بس'); }
+  if (!a) { await sb.auth.signOut({ scope: 'local' }); cfg = null; throw Object.assign(new Error('الحساب ده مش مربوط بمحل على المشروع ده'), { noShop: true }); }
+  if (a.role !== 'owner') { await sb.auth.signOut({ scope: 'local' }); cfg = null; throw new Error('ربط جهاز جديد لصاحبة المحل بس'); }
   acct = a;
   const { data: shop } = await sb.from('shop').select('name').maybeSingle();
   onStep('بفضّي الجهاز من البيانات التجريبية');
@@ -473,7 +502,24 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   await db.putRemote('meta', { key: 'sizesV2', value: true });
   onStep('بجيب البيانات من السحابة');
   await pull();
+  // حساب الإيميل خلص شغله: الجهاز بعد كده بيدخل بحساب الرقم السري بتاع كل واحدة
+  await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+  acct = null;
   onStep('خلصت');
+}
+
+// حساب الأدمن من شاشة الدخول: لو الإيميل مش بتاع محل، نشوف هو أدمن ولا لأ.
+// الجلسة بتتحفظ بنفس المفتاح اللي صفحة الأدمن بتقرا منه (sessionStorage 'dc.admin')، فبتفتح على طول من غير دخول تاني.
+// السيرفر نفسه (is_admin) هو اللي بيقرر، والجلسة بتتمسح لما الشباك يتقفل.
+export async function adminLogin(email, password) {
+  const L = await lib();
+  const tmp = L.createClient(PROJECT.url, PROJECT.key, { auth: { storage: sessionStorage, storageKey: 'dc.admin', persistSession: true, autoRefreshToken: false, detectSessionInUrl: false } });
+  const { error } = await tmp.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) return false;
+  const { data: ok } = await tmp.rpc('is_admin');
+  if (ok === true) return true;
+  await tmp.auth.signOut({ scope: 'local' }).catch(() => {});
+  return false;
 }
 
 // بيتأكد إن الإيميل والباسورد بتوع حساب صاحبة المحل فعلاً (من غير ما يغيّر الحساب اللي الجهاز داخل بيه)
@@ -495,7 +541,8 @@ export async function nextBookingNo(atLeast) {
 
 // فصل الجهاز ده عن السحابة (البيانات بتفضل عليه)
 export async function unlink() {
-  try { await sb?.auth.signOut(); } catch { /* */ }
+  // local بس: الأجهزة التانية الداخلة بنفس الحساب متخرجش
+  try { await sb?.auth.signOut({ scope: 'local' }); } catch { /* */ }
   if (chan) sb?.removeChannel(chan);
   cfg = null; sb = null; acct = null; chan = null;
   await db.delRemote('meta', 'cloud');

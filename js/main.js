@@ -1,13 +1,13 @@
 // قلب البرنامج: القايمة، التنقل بين الشاشات، القفل والصلاحيات، والتحديث التلقائي.
 import { $, esc, icon, ripple, reduced, modal } from './ui.js';
 import { boot } from './store.js';
-import { initAuth, enabled, user, can, onAuth, lock, startIdle } from './auth.js';
+import { initAuth, enabled, user, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { showEntry, closeEntry } from './entry.js';
 import { initShell, opened } from './shell.js';
 import { initCloud, onCloud, syncNow } from './cloud.js';
 
-export const VERSION = '0.5.5';
+export const VERSION = '0.5.6';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -56,6 +56,8 @@ function siteLink() {
   if (sync) sync.before(a); else document.querySelector('.side__foot')?.append(a);
 }
 
+// الفلوس بتتفتح لأي حد معاه صلاحية فيها (اللي مش بتشوف الفلوس بتسجّل وتعدّ بس)
+const MONEY = ['money.view', 'money.expense', 'money.withdraw', 'money.count'];
 // perm: الصلاحية اللي لازم تبقى معاها عشان تشوف الشاشة. staff = صاحبة المحل بس
 const NAV = [
   { id: '', label: 'الرئيسية', icon: 'home', tab: true },
@@ -63,7 +65,7 @@ const NAV = [
   { id: 'bookings', label: 'الحجوزات', icon: 'calendar', tab: true },
   { id: 'customers', label: 'العملاء', icon: 'users', tab: true, perm: 'customer.view' },
   // على الموبايل دول تحت زرار "المزيد"
-  { id: 'money', label: 'الفلوس', icon: 'cash', perm: 'money.view' },
+  { id: 'money', label: 'الفلوس', icon: 'cash', perm: MONEY },
   { id: 'site', label: 'الموقع', icon: 'globe', perm: 'site.edit' },
   { id: 'staff', label: 'الموظفين', icon: 'shield', perm: 'staff' },
   { id: 'cloud', label: 'السحابة', icon: 'cloud', perm: 'staff' },
@@ -82,12 +84,13 @@ const ROUTES = [
   [/^booking\/([\w-]+)$/, () => import('./views/booking.js')],
   [/^customers$/, () => import('./views/customers.js'), 'customer.view'],
   [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
-  [/^money$/, () => import('./views/money.js'), 'money.view'],
+  [/^money$/, () => import('./views/money.js'), MONEY],
   [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
   [/^cloud$/, () => import('./views/cloud.js'), 'staff'],
 ];
 
-const allowed = (n) => !n.perm || can(n.perm);
+const okPerm = (p) => !p || (Array.isArray(p) ? canAny(p) : can(p));
+const allowed = (n) => okPerm(n.perm);
 const link = (cls, n) => `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span></a>`;
 function navHTML(cls) {
   const list = NAV.filter(allowed);
@@ -157,12 +160,12 @@ function deny(view, mod) {
 
 let cleanup = null, token = 0;
 async function route() {
-  if (!user()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
+  if (!signedIn()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const my = ++token;
   const hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[0];
   const params = path.match(hit[0]) || [];
-  const ok = !hit[2] || can(hit[2]);
+  const ok = okPerm(hit[2]);
   const mod = ok ? await hit[1]() : { title: 'مش مسموح' };
   if (my !== token) return;
 
@@ -190,14 +193,16 @@ async function route() {
 
 export function navigate(to) { location.hash = '#/' + to; }
 
-// البرنامج مبيفتحش من غير ما حد يدخل: جهاز جديد بيدخل بحساب المحل، وبعدها كل واحدة برقمها السري
+// أول مرة على الجهاز: شاشة الدخول (حساب محل موجود، أو محل جديد). بعدها:
+// - من غير رقم سري (صاحبة المحل لوحدها): البرنامج بيفتح على طول
+// - برقم سري (فيه موظفين أو سحابة): شاشة القفل وكل واحدة برقمها
 async function gate() {
-  if (user()) { closeLock(); closeEntry(); }
-  if (!user()) {
+  if (signedIn()) { closeLock(); closeEntry(); }
+  if (!signedIn()) {
     cleanup?.(); cleanup = null;
     $('#view').innerHTML = '';
     if (enabled()) await showLock(); else await showEntry();
-    if (!user()) return; // اللي فتح الشاشة هو اللي هيكمّل
+    if (!signedIn()) return; // اللي فتح الشاشة هو اللي هيكمّل
   }
   opened();
   buildNav();

@@ -8,7 +8,7 @@ export const STORES = ['dresses', 'photos', 'customers', 'bookings', 'payments',
 // outbox: التعديلات اللي لسه مترفعتش على السحابة (بتفضل هنا لحد ما النت يرجع)
 const ALL_STORES = [...STORES, 'outbox'];
 // حاجات تخص الجهاز ده بس ومبتترفعش
-export const LOCAL_META = new Set(['pinFails', 'seeded', 'sizesV2', 'cloud']);
+export const LOCAL_META = new Set(['pinFails', 'seeded', 'sizesV2', 'cloud', 'solo']);
 // الفهارس: بتخلي البحث سريع. لو اتضاف فهرس جديد بيتعمل لوحده على الأجهزة القديمة من غير ما البيانات تضيع
 const INDEXES = { photos: ['dressId'], bookings: ['dressId', 'customerId'], payments: ['bookingId', 'customerId'], customers: ['phone'], idcards: ['customerId'] };
 

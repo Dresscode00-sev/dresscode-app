@@ -1,11 +1,11 @@
 // شاشة الدخول لما الجهاز لسه ملوش حد: يا إما يدخل بحساب المحل (والبيانات تنزل من السحابة)،
-// يا إما أول مرة خالص وصاحبة المحل تعمل حسابها ورقمها السري. البرنامج مش بيفتح من غير واحدة منهم.
+// يا إما أول مرة خالص وصاحبة المحل تكتب اسمها والبرنامج يفتح (الرقم السري بعدين، لما يبقى فيه موظفين أو سحابة).
+// إيميل الأدمن في نفس الخانة بيفتح لوحة المحلات.
 import { $, esc, icon, confirmBox, toast } from './ui.js';
 import { db } from './db.js';
-import { setupOwner } from './auth.js';
-import { linkDevice, connected, msg, PROJECT } from './cloud.js';
-import { pinFields, readPins } from './lock.js';
-import { dressArt, brandRow, cloudWindow } from './shell.js';
+import { startSolo } from './auth.js';
+import { linkDevice, adminLogin, msg, PROJECT } from './cloud.js';
+import { dressArt, brandRow, cloudWindow, opened } from './shell.js';
 
 let open = null, closeCurrent = null;
 export const closeEntry = () => closeCurrent?.();
@@ -48,13 +48,12 @@ export function showEntry() {
       <section class="lock__step" id="en-new" hidden>
         <button type="button" class="lock__back" data-go="link"><span aria-hidden="true">→</span> رجوع</button>
         <h2 class="lock__h">محل <em>جديد</em></h2>
-        <p class="lock__p">اعملي حسابك كصاحبة المحل، ورقم سري تدخلي بيه</p>
+        <p class="lock__p">اكتبي اسمك والبرنامج يفتح على طول</p>
         <form class="glass" id="en-nf" novalidate>
           <div class="fl"><input id="en-nm" placeholder=" " autocomplete="name" maxlength="40"><label for="en-nm">اسمك</label></div>
-          ${pinFields('en-p')}
           <p class="glass__err" id="en-ne" aria-live="assertive"></p>
           <button class="btn glass__go" type="submit">يلا نبدأ <span class="glass__arr">←</span></button>
-          <p class="glass__note">${icon('shield')}<span>بعدها تقدري تضيفي الموظفين، وكل واحدة تشوف اللي إنتي تسمحيلها بيه بس.</span></p>
+          <p class="glass__note">${icon('shield')}<span>مفيش رقم سري دلوقتي. لما تضيفي موظفين أو تربطي السحابة، هتعملي رقم سري من 6 أرقام، وكل واحدة تشوف اللي إنتي تسمحيلها بيه بس.</span></p>
         </form>
         <p class="lock__alt">عندك حساب محل قبل كده؟ <button type="button" class="lock__link" data-go="link">ادخلي بيه</button></p>
       </section>
@@ -110,6 +109,13 @@ export function showEntry() {
       step('خلصت');
       setTimeout(() => location.reload(), 700);
     } catch (ex) {
+      // مش حساب محل: يمكن حساب الأدمن، فتتفتح لوحة المحلات
+      if (ex?.noShop && await adminLogin(email, pw).catch(() => false)) {
+        step('خلصت');
+        opened();
+        location.href = 'admin.html';
+        return;
+      }
       go('link');
       err.textContent = /Invalid login|invalid_credentials/i.test(ex?.message || '') ? 'الإيميل أو الباسورد غلط' : msg(ex);
     }
@@ -120,14 +126,11 @@ export function showEntry() {
     e.preventDefault();
     const err = $('#en-ne', el), name = $('#en-nm', el).value.trim();
     if (!name) { err.textContent = 'اكتبي اسمك'; $('#en-nm', el).focus(); return; }
-    const p = readPins(el, 'en-p'); if (p.error) { err.textContent = p.error; return; }
-    const b = $('.glass__go', e.target); b.disabled = true; b.innerHTML = '<span class="spin"></span>بجهّز التشفير…';
+    const b = $('.glass__go', e.target); b.disabled = true;
     try {
-      const code = await setupOwner(name, p.pin); // البرنامج بيفتح لوحده بعدها
-      const { showCode } = await import('./views/staff.js');
-      await showCode(code, true);
-      if (!connected()) { toast('اربطي البرنامج بالسحابة عشان الموبايل والكمبيوتر يشوفوا نفس البيانات', 'info', 5000); location.hash = '#/cloud'; }
-    } catch (ex) { err.textContent = ex.message; b.disabled = false; b.innerHTML = 'يلا نبدأ <span class="glass__arr">←</span>'; }
+      await startSolo(name); // البرنامج بيفتح لوحده بعدها
+      toast(`أهلاً ${name}. البرنامج جاهز`, 'ok', 3500);
+    } catch (ex) { err.textContent = ex.message; b.disabled = false; }
   });
 
   let resolve;

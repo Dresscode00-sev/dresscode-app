@@ -199,7 +199,8 @@ export function readPins(box, id) {
 }
 
 // "اكتبي رقمك تاني": بتفتح الخزن (صور البطايق ومفتاح GitHub) بعد ما الصفحة اتعملت من الأول
-export function askPin(why = 'عشان تفتحي الحاجات المتشفرة') {
+// check: لو اتبعت، بيتعمل بالرقم بدل فتح الخزن (زي شيل الرقم السري)
+export function askPin(why = 'عشان تفتحي الحاجات المتشفرة', check = unlock) {
   const u = user();
   return modal(`<div class="pinbox">
       ${avatar(u, 'ava--md')}
@@ -213,7 +214,7 @@ export function askPin(why = 'عشان تفتحي الحاجات المتشفر�
     const m = $('#ap-msg', box);
     const pad = pinPad(box, { onFull: async (pin) => {
       pad.busy = true; m.textContent = 'بتأكد…'; m.classList.remove('is-bad');
-      try { await unlock(pin); $('.dots', box).classList.add('is-ok'); setTimeout(() => done(true), reduced() ? 0 : 300); }
+      try { await check(pin); $('.dots', box).classList.add('is-ok'); setTimeout(() => done(true), reduced() ? 0 : 300); }
       catch (err) { pad.busy = false; pad.wrong(); m.textContent = err.message; m.classList.add('is-bad'); }
     } });
     const onKey = (e) => { const k = toLatin(e.key); if (/^\d$/.test(k)) { e.preventDefault(); pad.push(k); } else if (e.key === 'Backspace') pad.back(); };

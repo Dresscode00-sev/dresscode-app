@@ -16,6 +16,18 @@ export function initShell() {
     const b = e.target.closest('[data-sh]'); if (!b) return;
     if (b.dataset.sh === 'close') shell.close?.(); else shell.minimize?.();
   });
+  // سحب شباك الفستان بالماوس. مش بنستخدم -webkit-app-region في الـ CSS: أماكن السحب كانت بتفضل
+  // متسجلة بعد ما الصفحة تنتقل للشباك العادي، والدوس عليها مكانش بيوصل (زي أرقام شاشة القفل)
+  document.addEventListener('pointerdown', (e) => {
+    if (!inCloud() || e.button !== 0 || !shell.dragStart) return;
+    if (e.target.closest('.cwin__bar, button, input, a, label, select, textarea, [contenteditable], .fl, .pad, dialog, #modal, .toast')) return;
+    e.preventDefault();
+    const t = e.target;
+    try { t.setPointerCapture(e.pointerId); } catch { /* */ }
+    shell.dragStart();
+    const end = () => { shell.dragEnd(); t.removeEventListener('pointerup', end); t.removeEventListener('pointercancel', end); t.removeEventListener('lostpointercapture', end); };
+    t.addEventListener('pointerup', end); t.addEventListener('pointercancel', end); t.addEventListener('lostpointercapture', end);
+  });
 }
 // الفستان مرسوم على 600×740. لو الشاشة صغيرة أو الويندوز مكبّر الكلام (125% / 150%) أو حد كبّر الصفحة،
 // بنصغّر الفستان كله على قد الشباك ونوسّطه، عشان مفيش حاجة تطلع بره الرسمة

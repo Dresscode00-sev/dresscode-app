@@ -127,6 +127,8 @@ let me = null;             // الموظفة اللي داخلة
 let myPriv = null;         // المفتاح الخاص بتاعها (في الذاكرة بس)
 const scope = {};          // مفاتيح الخزن المفتوحة
 let idPriv = null, idPub = null;
+// من غير رقم سري: صاحبة المحل لوحدها على الجهاز، والبرنامج بيفتح على طول (meta 'solo': { name })
+let solo = null;
 const subs = new Set();
 const fire = () => subs.forEach((f) => f(me));
 export const onAuth = (fn) => { subs.add(fn); return () => subs.delete(fn); };
@@ -134,6 +136,16 @@ setActor(() => me?.id || null);
 
 export const enabled = () => !!staff?.users?.length;
 export const user = () => me;
+// البرنامج مفتوح دلوقتي؟ (حد داخل برقمه، أو مفيش رقم سري خالص والجهاز اتجهز قبل كده)
+export const signedIn = () => !!me || (!enabled() && !!solo);
+export const soloName = () => solo?.name || '';
+// أول مرة على الجهاز من غير رقم سري: اسم صاحبة المحل بس، والبرنامج يفتح
+export async function startSolo(name) {
+  if (enabled()) throw new Error('البرنامج محمي برقم سري');
+  solo = { name: String(name || '').trim(), at: Date.now() };
+  await db.setMeta('solo', solo);
+  fire();
+}
 export const people = () => staff?.users || [];
 export const autoLock = () => staff?.autoLock ?? 10;
 export const isOwner = () => !enabled() || me?.role === 'owner';
@@ -143,6 +155,7 @@ export function can(p) {
   if (me.role === 'owner') return true;
   return me.perms.includes(p);
 }
+export const canAny = (ps) => ps.some((p) => can(p));
 export function must(p) { if (!can(p)) throw new Error('مش مسموح ليكي تعملي ده. اطلبي الصلاحية من صاحبة المحل.'); }
 // الخزن مفتوحة؟ (بتتقفل لما الصفحة تتعمل من الأول، والموظفة بتكتب رقمها تاني)
 export const vaultOpen = () => !!myPriv;
@@ -177,6 +190,7 @@ onChange((name) => { if (name === 'meta-remote') reloading = (reloading || Promi
 
 export async function initAuth() {
   staff = await db.meta('staff', null);
+  solo = await db.meta('solo', null);
   if (!enabled()) return;
   try {
     const s = JSON.parse(sessionStorage.getItem(SK) || 'null');
@@ -437,6 +451,35 @@ export async function removeStaff(id) {
   for (const sc of had) await rotate(sc);
   await saveStaff();
   await audit(id, `مسح حساب ${u.name}`);
+}
+
+// شيل الرقم السري: لما صاحبة المحل لوحدها (مفيش موظفين) والجهاز مش مربوط بالسحابة.
+// صور البطايق ومفتاح GitHub بيرجعوا يتحفظوا على الجهاز من غير تشفير، والبرنامج بيفتح على طول.
+export async function disableProtection(pin, isConnected) {
+  needOwner();
+  if (people().length > 1) throw new Error('امسحي حسابات الموظفين الأول');
+  if (isConnected) throw new Error('البرنامج مربوط بالسحابة، والسحابة محتاجة الرقم السري');
+  await checkPin(me, pin);
+  const gh = await getGithub();
+  for (const c of await db.all('idcards')) {
+    if (c.blob || !c.ek) continue;
+    const blob = await openImage(c);
+    const { ek, iv, data, type, ...rest } = c;
+    await db.put('idcards', { ...rest, blob });
+  }
+  const name = me.name;
+  await audit(me.id, 'شالت الرقم السري: البرنامج بيفتح من غير رقم');
+  staff = null; me = null; myPriv = null; idPriv = null; idPub = null;
+  for (const k of Object.keys(scope)) delete scope[k];
+  sessionStorage.removeItem(SK);
+  await db.setMeta('staff', null);
+  await db.setMeta('vault', null);
+  await db.setMeta('pinFails', {});
+  const { locked, hasToken, ...plain } = gh;
+  await db.setMeta('github', plain);
+  solo = { name, at: Date.now() };
+  await db.setMeta('solo', solo);
+  fire();
 }
 
 export async function setAutoLock(min) {

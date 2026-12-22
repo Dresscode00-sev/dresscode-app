@@ -134,7 +134,11 @@ export const campaigns = () => db.meta('campaigns', []);
 // ملف للإكسيل أو لقايمة بث في واتساب بيزنس (الأرقام بس، من غير صور بطايق)
 export function exportCSV(list) {
   must('customer.export');
-  const rows = [['الاسم', 'الموبايل', 'عدد الحجوزات', 'آخر مناسبة', 'تاجات'], ...list.map((s) => [s.c.name, '+' + s.c.phone, s.count, s.last, (s.c.tags || []).join(' / ')])];
+  // اسم بيبدأ بـ = أو + أو - أو @ الإكسيل بيعتبره معادلة (ممكن تبقى خطر)، فبنحط قبله '
+  // والرقم بمسافة بعد كود البلد، عشان الإكسيل ميحولهوش لرقم علمي (2.01E+11)
+  const safe = (v) => (/^[=+\-@\t\r]/.test(String(v ?? '')) ? "'" + v : v);
+  const tel = (p) => (p ? '+' + String(p).replace(/^(20)(?=1)/, '$1 ') : '');
+  const rows = [['الاسم', 'الموبايل', 'عدد الحجوزات', 'آخر مناسبة', 'تاجات'], ...list.map((s) => [safe(s.c.name), tel(s.c.phone), s.count, s.last, safe((s.c.tags || []).join(' / '))])];
   const csv = '\ufeff' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
