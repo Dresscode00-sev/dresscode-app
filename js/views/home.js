@@ -70,7 +70,7 @@ export async function render(el) {
       ['bookings?v=cal', 'clock', 'التقويم', ''],
       can('customer.view') && ['customers', 'users', 'العملاء', ''],
     ].filter(Boolean).map(([to, ic, l, c]) => `<a class="st ${c}" href="#/${to}"><i>${icon(ic)}</i>${l}</a>`).join('')}</nav>
-    ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي رقم سري ليكي وللموظفين، وحددي كل واحدة تشوف إيه. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">احمي البرنامج</span></a>`}
+    ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي حساب بيوزر وباسورد، وبيه تدخلي من أي جهاز وتضيفي موظفين. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">اعملي حساب</span></a>`}
 
     ${dbl.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>${dbl.length === 1 ? 'فستان محجوز مرتين في نفس الأيام' : `${dbl.length} فساتين محجوزين مرتين في نفس الأيام`}</b>
       <p style="margin:4px 0 8px">ده بيحصل لو جهازين عملوا حجز وهما من غير نت. افتحي الحجز وغيّري الفستان أو المعاد.</p>

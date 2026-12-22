@@ -9,7 +9,8 @@ import { connected, cloudInfo } from '../cloud.js';
 import { db } from '../db.js';
 import { backupFlow, restoreFlow } from './me.js';
 import { themeWave } from '../motion.js';
-import { remembered, savedEmail, remember } from '../remember.js';
+import { remembered, savedEmail, remember, toUser } from '../remember.js';
+import { forgetMe } from '../auth.js';
 
 export const title = 'الإعدادات';
 
@@ -120,18 +121,18 @@ export async function render(el) {
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">${icon('lock')}القفل والموظفين</h2>
         ${enabled() ? `<div class="f"><label for="d-lock">البرنامج يقفل لوحده بعد</label><select class="in" id="d-lock">${LOCKS.map(([v, l]) => `<option value="${v}"${v === autoLock() ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : '<p style="margin:0">البرنامج مفتوح لأي حد ماسك الجهاز.</p>'}
-        <a class="btn btn--ghost" href="#/staff" style="align-self:start">${icon('shield')}${enabled() ? `الموظفين والصلاحيات (${people().length})` : 'اعملي رقم سري'}</a>
+        <a class="btn btn--ghost" href="#/staff" style="align-self:start">${icon('shield')}${enabled() ? `الموظفين والصلاحيات (${people().length})` : 'احمي البرنامج بحساب'}</a>
       </section>
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">${icon('cloud')}السحابة</h2>
         <p style="margin:0">${connected() ? `متربط بحساب <b dir="ltr">${esc(cloudInfo()?.email || '')}</b>` : 'البيانات محفوظة على الجهاز ده بس.'}</p>
-        <a class="btn btn--ghost" href="#/cloud" style="align-self:start">${icon('cloud')}${connected() ? 'إعدادات السحابة' : 'اربطي المحل بالسحابة'}</a>
+        <a class="btn btn--ghost" href="#/cloud" style="align-self:start">${icon('cloud')}${connected() ? 'إعدادات السحابة' : 'اعملي حساب للمحل'}</a>
       </section>` : ''}
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">عن البرنامج</h2>
         <p style="margin:0">نسخة ${VERSION}. لما تنزل نسخة جديدة هيظهرلك زرار "حدّث دلوقتي".</p>
         <p class="hint" style="margin:0" id="d-size"></p>
-        ${isOwner() && remembered() ? `<p style="margin:0">الإيميل المحفوظ للدخول: <b dir="ltr">${esc(savedEmail())}</b></p><button type="button" class="btn btn--ghost btn--sm" id="d-forget" style="align-self:start">انسي الإيميل ده</button>` : ''}
+        ${isOwner() && remembered() ? `<p style="margin:0">"افتكريني" شغال على الجهاز ده لليوزر <b dir="ltr">${esc(toUser(savedEmail()))}</b></p><button type="button" class="btn btn--ghost btn--sm" id="d-forget" style="align-self:start">الغي "افتكريني"</button>` : ''}
         <a class="btn btn--ghost btn--sm" href="#/me" style="align-self:start">${icon('user')}حسابي والخروج</a>
       </section>`,
   };
@@ -183,7 +184,7 @@ export async function render(el) {
     if (b.id === 'p-reset') { P.set(P.DEF); paint(); toast('رجع الشكل الأصلي'); return; }
     if (b.id === 'd-bk') { if (await backupFlow(cloudInfo()?.shopName || web.brand.name)) paint(); return; }
     if (b.id === 'd-rs') { restoreFlow(); return; }
-    if (b.id === 'd-forget') { remember(false); paint(); toast('الإيميل اتنسى'); return; }
+    if (b.id === 'd-forget') { remember(false); forgetMe(); paint(); toast('اتنسى. الدخول الجاي بالباسورد'); return; }
     if (b.id === 't-add') { const used2 = new Set(s.types.map((t) => t.prefix)); s.types.push({ name: 'نوع جديد', prefix: [...'KHAMNPRTVXYZ'].find((c) => !used2.has(c)) || 'X' }); await save(); paint(); }
     if (b.dataset.tdel) { const t = s.types[b.dataset.tdel]; const n = used.filter((d) => d.type === t.name).length; if (n) { toast(`في ${n} فستان من النوع ده، غيّري نوعهم الأول`, 'bad'); return; } if (await confirmBox(`تمسحي نوع ${t.name}؟`, 'هيختفي من البرنامج ومن فلاتر الموقع.', { ok: 'امسحي' })) { s.types.splice(b.dataset.tdel, 1); await save(); paint(); } }
     if (b.id === 'terms-reset') { s.receiptTerms = DEFAULT_TERMS; await save(); paint(); toast('رجعت الشروط الأصلية'); return; }

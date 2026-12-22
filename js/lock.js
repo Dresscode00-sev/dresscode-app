@@ -1,7 +1,7 @@
 // شاشة القفل: مين بتشتغل دلوقتي + الرقم السري، ونافذة "اكتبي رقمك تاني" لفتح الخزن.
 import { $, $$, esc, icon, modal, reduced, toast } from './ui.js';
-import { people, login, recover, recoverWithAccount, acctRecovery, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
-import { onCloud } from './cloud.js';
+import { people, login, setPassword, ownerId, forgetMe, recover, recoverWithAccount, acctRecovery, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
+import { onCloud, changeCloudPassword } from './cloud.js';
 import { dressArt, brandRow, cloudWindow, pill } from './shell.js';
 
 export const hue = (id) => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
@@ -35,7 +35,8 @@ const padHTML = () => `
 let open = null, closeCurrent = null;
 export const closeLock = () => closeCurrent?.();
 // بترجع لما حد يدخل
-export function showLock() {
+// owner: لو صاحبة المحل بتدخل بيوزر وباسورد، الدوس على اسمها بيفتح شاشة الدخول
+export function showLock({ owner = null } = {}) {
   if (open) return open;
   const users = people().filter((u) => u.active !== false);
   const el = document.createElement('div');
@@ -89,6 +90,7 @@ export function showLock() {
     tick(); timer = setInterval(tick, 500);
   }
   async function pick(u) {
+    if (u.pw && owner) { close(); owner(); return; }
     sel = u; pad.clear(); msg('');
     $('#lk-av', el).innerHTML = avatar(u, 'ava--md');
     $('#lk-name', el).textContent = u.name;
@@ -202,6 +204,7 @@ export function readPins(box, id) {
 // check: لو اتبعت، بيتعمل بالرقم بدل فتح الخزن (زي شيل الرقم السري)
 export function askPin(why = 'عشان تفتحي الحاجات المتشفرة', check = unlock) {
   const u = user();
+  if (u.pw) return askPassword(u, why, check);
   return modal(`<div class="pinbox">
       ${avatar(u, 'ava--md')}
       <h3 class="modal__t" style="margin:8px 0 2px">اكتبي رقمك السري</h3>
@@ -224,7 +227,61 @@ export function askPin(why = 'عشان تفتحي الحاجات المتشفر�
   });
 }
 
+function askPassword(u, why, check) {
+  return modal(`<form class="pinbox" novalidate>
+      ${avatar(u, 'ava--md')}
+      <h3 class="modal__t" style="margin:8px 0 2px">اكتبي الباسورد</h3>
+      <p class="modal__p" style="margin:0 0 10px">${esc(why)}</p>
+      <div class="f" style="width:100%"><label for="apw">الباسورد</label><input class="in in--ltr" id="apw" type="password" autocomplete="current-password"></div>
+      <p class="lock__msg" id="ap-msg" aria-live="assertive"></p>
+      <div class="modal__acts"><button class="btn btn--gold" type="submit">تمام</button><button class="btn btn--ghost" type="button" data-no>لأ</button></div>
+    </form>`, (box, done) => {
+    box.classList.add('modal__in--pin');
+    const m = $('#ap-msg', box), i = $('#apw', box), b = $('[type=submit]', box);
+    setTimeout(() => i.focus(), 50);
+    $('[data-no]', box).onclick = () => done(false);
+    $('form', box).onsubmit = async (e) => {
+      e.preventDefault();
+      if (!i.value) { i.focus(); return; }
+      b.disabled = true; m.textContent = 'بتأكد…'; m.classList.remove('is-bad');
+      try { await check(i.value); done(true); }
+      catch (err) { b.disabled = false; m.textContent = err.message; m.classList.add('is-bad'); i.select(); }
+    };
+  });
+}
+
+function changePassword() {
+  return modal(`<h3 class="modal__t">${icon('lock')} غيّري الباسورد</h3>
+    <form class="stack" style="gap:12px" id="cpf" novalidate>
+      <div class="f"><label for="op">الباسورد الحالي</label><input class="in in--ltr" id="op" type="password" autocomplete="current-password"></div>
+      <div class="f"><label for="np1">الباسورد الجديد <span class="hint">10 حروف على الأقل</span></label><input class="in in--ltr" id="np1" type="password" autocomplete="new-password"></div>
+      <div class="f"><label for="np2">اكتبيه تاني</label><input class="in in--ltr" id="np2" type="password" autocomplete="new-password"></div>
+      <p class="hint bad" id="pm" style="margin:0;min-height:1.3em"></p>
+      <div class="modal__acts"><button class="btn btn--gold" type="submit">غيّري</button><button class="btn btn--ghost" type="button" data-no>لأ</button></div>
+    </form>`,
+  (box, done) => {
+    const m = $('#pm', box), v = (s) => $(s, box).value;
+    $('#op', box).focus();
+    $('[data-no]', box).onclick = () => done(false);
+    $('#cpf', box).onsubmit = async (e) => {
+      e.preventDefault();
+      if (v('#np1').length < 10) { m.textContent = 'الباسورد لازم 10 حروف على الأقل'; return; }
+      if (v('#np1') !== v('#np2')) { m.textContent = 'الباسوردين مش زي بعض'; return; }
+      const b = $('[type=submit]', box); b.disabled = true; b.textContent = 'بغيّر…';
+      try {
+        // بيتأكد من الحالي، وبيفتح الخزن لو مقفولة، وبعدين السيرفر، وبعدين الجهاز
+        await unlock(v('#op'));
+        await changeCloudPassword(ownerId(), v('#op'), v('#np1'));
+        await setPassword(ownerId(), v('#np1'));
+        await forgetMe();
+        done(true); toast('الباسورد اتغير على كل الأجهزة');
+      } catch (err) { m.textContent = err.message; b.disabled = false; b.textContent = 'غيّري'; }
+    };
+  });
+}
+
 export async function changePinModal() {
+  if (user()?.pw) return changePassword();
   return modal(`<h3 class="modal__t">${icon('lock')} غيّري رقمك السري</h3>
     <div class="stack" style="gap:12px">
       <div class="f"><label for="op">الرقم الحالي</label><input class="in in--ltr in--pin" id="op" type="password" inputmode="numeric" maxlength="${PIN_LEN}" autocomplete="current-password"></div>

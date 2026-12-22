@@ -8,7 +8,7 @@
 // - تمن الشرا بيترفع لوحده (dcost)، والسيرفر مبيدّيهوش غير للي معاها صلاحيته.
 // - الأصل الكامل للصورة بيفضل على الجهاز اللي اتصورت منه (عشان مساحة السحابة)، والأجهزة التانية بتاخد أكبر نسخة.
 import { db, STORES, LOCAL_META, onChange } from './db.js';
-import { adminStore, hasAdmin } from './remember.js';
+import { adminStore, hasAdmin, toEmail, toUser } from './remember.js';
 import * as A from './auth.js';
 
 const STAFF_DOMAIN = 'staff.dresscode.app';
@@ -26,24 +26,23 @@ const set = (p) => { Object.assign(st, p); subs.forEach((f) => f(st)); };
 export const onCloud = (fn) => { subs.add(fn); fn(st); return () => subs.delete(fn); };
 export const cloudState = () => st;
 export const connected = () => !!cfg?.shopId;
-export const cloudInfo = () => (cfg ? { url: cfg.url, shopId: cfg.shopId, shopName: cfg.shopName, email: cfg.email } : null);
+export const cloudInfo = () => (cfg ? { url: cfg.url, shopId: cfg.shopId, shopName: cfg.shopName, email: toUser(cfg.email), admin: !!cfg.admin } : null);
 export const account = () => acct;
 
 // ---------- أدوات ----------
 const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
 const hex = (u) => [...u].map((x) => x.toString(16).padStart(2, '0')).join('');
 const secret = () => btoa(String.fromCharCode(...rand(30))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
-const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
 
 export function msg(e) {
   const m = String(e?.message || e || '');
   if (/Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m)) return 'مفيش نت، أو السيرفر مش بيرد';
-  if (/Invalid login credentials/i.test(m)) return 'الإيميل أو الباسورد غلط';
+  if (/Invalid login credentials/i.test(m)) return 'اليوزر أو الباسورد غلط';
   if (/Email not confirmed/i.test(m)) return 'الإيميل لسه متأكدش. افتحي الرسالة اللي وصلتك على الإيميل ودوسي على اللينك';
-  if (/already registered|already been registered/i.test(m)) return 'الإيميل ده عامل حساب قبل كده';
+  if (/already registered|already been registered/i.test(m)) return 'اليوزر ده متاخد. جربي اسم تاني';
   if (/Password should be|weak.?password/i.test(m)) return 'الباسورد ضعيف. خليه 10 حروف وأرقام على الأقل';
   if (/rate limit|too many/i.test(m)) return 'محاولات كتير ورا بعض. استني شوية وجربي تاني';
-  if (/already in a shop/i.test(m)) return 'الإيميل ده عامل محل قبل كده. ادخلي بيه من "عندك حساب محل؟"';
+  if (/already in a shop/i.test(m)) return 'اليوزر ده عامل محل قبل كده. ارجعي وادخلي بيه';
   if (/shop exists/i.test(m)) return 'في محل متسجل قبل كده على المشروع ده. استخدمي "ربط جهاز" بإيميل صاحبة المحل';
   if (/relation .* does not exist|42P01|Could not find the (table|function)/i.test(m)) return 'جداول البرنامج مش موجودة في المشروع. لازم ملف الإعداد (schema.sql) يتشغّل الأول';
   if (/Invalid API key|No API key|JWT/i.test(m)) return 'المفتاح (anon key) غلط';
@@ -266,7 +265,7 @@ async function pull() {
 
 async function counts() {
   const box = await db.all('outbox');
-  const mine = box.filter((o) => !o.sid || o.sid === acct?.staffId).length;
+  const mine = box.filter((o) => !o.sid || o.sid === (acct?.staffId || A.user()?.id)).length;
   set({ pending: mine, waiting: box.length - mine });
 }
 
@@ -283,6 +282,8 @@ async function run() {
     if (A.enabled() && !A.user()) { await counts(); set({ phase: 'login' }); return; }
     // كل دورة بتتأكد إن الحساب لسه شغال (صاحبة المحل ممكن تكون وقفته من جهاز تاني)
     acct = await whoami();
+    // داخلة على الجهاز بس مفيش جلسة على السيرفر (النت كان فاصل وقت الدخول، أو الجلسة خلصت)
+    if (!acct && !blocked && A.vaultOpen() && !(await sb.auth.getSession()).data.session) { await useAccount(A.user()); if (!acct && !blocked) { await counts(); return; } }
     if (!acct && blocked) { await counts(); set({ phase: blocked, error: '' }); return; }
     if (!acct) { await stopped(); await counts(); set({ phase: 'login' }); return; }
     // المحل اتوافق عليه بعد ما اتعمل: حسابات الموظفين بتتعمل دلوقتي
@@ -363,7 +364,24 @@ export async function initCloud() {
 export async function useAccount(u) {
   if (!connected() || !u) return;
   await client();
-  if (!u.cloud || u.cloud.stale) { if (u.role === 'owner') await team(); return; }
+  if (!u.cloud || u.cloud.stale) {
+    // المحل كان مستني الموافقة لما البرنامج اتقفل: بندخل بحساب المحل نفسه ونكمّل، وأول ما يتوافق عليه الحسابات بتتعمل
+    if (u.role !== 'owner') return;
+    if (!navigator.onLine) { set({ phase: 'offline' }); return; }
+    const { data: { session } } = await sb.auth.getSession();
+    if (session?.user.email !== cfg.email) {
+      const p = await A.accountPassword();
+      if (!p) return;
+      const { error } = await sb.auth.signInWithPassword({ email: cfg.email, password: p });
+      if (error) { set({ phase: 'error', error: msg(error) }); return; }
+    }
+    acct = await whoami();
+    if (!acct && blocked) { set({ phase: blocked, error: '' }); return; }
+    if (!acct) return stopped();
+    await team();
+    live();
+    return kick(100);
+  }
   if (acct?.uid === u.cloud.uid) return kick(200);
   if (!navigator.onLine) { set({ phase: 'offline' }); return; }
   const pw = await A.mySecret();
@@ -428,20 +446,6 @@ async function syncTeam() {
 }
 
 // ---------- أول مرة: صاحبة المحل بتربط البرنامج بالسحابة ----------
-export async function testProject(url, key) {
-  url = normUrl(url);
-  if (!/^https:\/\/[\w-]+\.supabase\.co$/.test(url)) throw new Error('اللينك لازم يبقى بالشكل ده: https://xxxx.supabase.co');
-  if (!/^(eyJ|sb_publishable_)/.test(key.trim())) throw new Error('ده مش المفتاح العام. خدي الـ anon / publishable key');
-  // الجداول مقفولة على اللي مش داخل، فبنتأكد من المفتاح عن طريق خدمة الدخول
-  let r;
-  try { r = await fetch(url + '/auth/v1/settings', { headers: { apikey: key.trim() } }); }
-  catch (e) { throw new Error(msg(e)); }
-  if (r.status === 401 || r.status === 403) throw new Error('المفتاح (anon key) غلط');
-  if (!r.ok) throw new Error('المشروع مش بيرد (' + r.status + ')');
-  await lib();
-  return { url, key: key.trim() };
-}
-
 async function signIn(email, password, create) {
   if (create) {
     const { data, error } = await sb.auth.signUp({ email, password });
@@ -452,15 +456,26 @@ async function signIn(email, password, create) {
   if (error) throw error;
 }
 
-export async function createShop({ url, key, email, password, shopName }) {
-  if (!A.enabled() || !A.isOwner() || !A.vaultOpen()) throw new Error('فعّلي الرقم السري الأول وادخلي بحساب صاحبة المحل');
+// before: بيجهّز حساب صاحبة المحل على الجهاز بعد ما السيرفر يقبل اليوزر (فمفيش حساب بيتعمل على الجهاز ليوزر متاخد)
+export async function createShop({ url, key, email, password, shopName }, before = async () => {}) {
   if (password.length < 10) throw new Error('الباسورد لازم 10 حروف على الأقل');
+  if (!navigator.onLine) throw new Error('محتاجة نت عشان الحساب يتعمل. جربي تاني لما النت يرجع');
+  email = toEmail(email);
   cfg = { url, key, cursors: {}, costs: {} }; sb = null; acct = null;
-  await client();
-  await signIn(email.trim(), password, true);
-  const { data: shopId, error } = await sb.rpc('create_shop', { shop_name: shopName, owner_staff_id: A.user().id });
-  if (error) throw new Error(msg(error));
-  Object.assign(cfg, { shopId, shopName, email: email.trim() });
+  try {
+    await client();
+    await signIn(email, password, true).catch((e) => { throw /Invalid login/i.test(e?.message || '') ? new Error('already registered') : e; });
+    if (await whoami() || blocked) throw new Error('already in a shop');
+    await before();
+    if (!A.enabled() || !A.isOwner() || !A.vaultOpen()) throw new Error('ادخلي بحساب صاحبة المحل الأول');
+    const { data: shopId, error } = await sb.rpc('create_shop', { shop_name: shopName, owner_staff_id: A.user().id });
+    if (error) throw error;
+    Object.assign(cfg, { shopId, shopName, email, admin: await isAdmin(sb) });
+  } catch (e) {
+    await sb?.auth.signOut({ scope: 'local' }).catch(() => {});
+    cfg = null; sb = null; acct = null; blocked = null;
+    throw new Error(msg(e));
+  }
   await save();
   acct = await whoami();
   await syncTeam();
@@ -475,17 +490,50 @@ export async function createShop({ url, key, email, password, shopName }) {
   }
   db.changed('outbox');
   started = false; start();
-  await A.bindAccount(email.trim(), password).catch(() => {});
   // الجهاز يدخل بحساب الرقم السري بتاعها (مش الإيميل) زي أي جهاز تاني
   await useAccount(A.people().find((u) => u.id === sid));
 }
 
-// جهاز جديد: صاحبة المحل بتدخل بإيميلها مرة واحدة، والجهاز بيجيب كل حاجة
+const isAdmin = async (c) => { try { const { data } = await c.rpc('is_admin'); return data === true; } catch { return false; } };
+
+// صاحبة المحل بتغيّر الباسورد: السيرفر الأول، وبعده الجهاز (auth.js)
+export async function changeCloudPassword(email, old, next) {
+  if (!connected()) return;
+  if (!navigator.onLine) throw new Error('محتاجة نت عشان الباسورد يتغير على كل الأجهزة');
+  const tmp = (await lib()).createClient(cfg.url, cfg.key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'dc.sb.chg' } });
+  let { error } = await tmp.auth.signInWithPassword({ email: toEmail(email), password: old });
+  if (error && /invalid login/i.test(error.message)) {
+    // النت فصل المرة اللي فاتت بعد ما السيرفر اتغير؟
+    ({ error } = await tmp.auth.signInWithPassword({ email: toEmail(email), password: next }));
+    if (!error) { await tmp.auth.signOut({ scope: 'local' }).catch(() => {}); return; }
+    throw new Error('الباسورد متغيّر من جهاز تاني. ادخلي بالباسورد الجديد');
+  }
+  if (error) throw new Error(msg(error));
+  const r = await tmp.auth.updateUser({ password: next });
+  await tmp.auth.signOut({ scope: 'local' }).catch(() => {});
+  if (r.error && !/different from the old/i.test(r.error.message)) throw new Error(msg(r.error));
+}
+// الباسورد اتغير من جهاز تاني والجهاز ده لسه مايعرفش: بندخل بحساب المحل ونجيب الجديد. بترجع true لو الباسورد صح
+export async function refreshOwner(email, password) {
+  if (!connected() || !navigator.onLine) return false;
+  await client();
+  const { error } = await sb.auth.signInWithPassword({ email: toEmail(email), password });
+  if (error) return false;
+  try {
+    acct = await whoami();
+    if (!acct || acct.shopId !== cfg.shopId) return false;
+    await pull();
+    return true;
+  } finally { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); acct = null; }
+}
+
+// جهاز جديد: صاحبة المحل بتدخل باليوزر والباسورد، والجهاز بيجيب كل حاجة
 export async function linkDevice({ url, key, email, password }, onStep = () => {}) {
   cfg = { url, key, cursors: {}, costs: {} }; sb = null; acct = null;
   await client();
   onStep('بدخل بحسابك');
-  await signIn(email.trim(), password, false);
+  email = toEmail(email);
+  try { await signIn(email, password, false); } catch (e) { cfg = null; sb = null; throw e; }
   const a = await whoami();
   if (!a && blocked) {
     await sb.auth.signOut({ scope: 'local' }); cfg = null;
@@ -495,9 +543,16 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   if (a.role !== 'owner') { await sb.auth.signOut({ scope: 'local' }); cfg = null; throw new Error('ربط جهاز جديد لصاحبة المحل بس'); }
   acct = a;
   const { data: shop } = await sb.from('shop').select('name').maybeSingle();
+  // الجهاز الأول لسه مارفعش بياناته: مبنمسحش حاجة ومننربطش بمحل فاضي
+  const { data: up, error: upErr } = await sb.from('records').select('id').eq('shop_id', a.shopId).eq('store', 'meta').eq('id', 'staff');
+  if (upErr || !up?.length) {
+    await sb.auth.signOut({ scope: 'local' }).catch(() => {}); cfg = null; sb = null; acct = null;
+    if (upErr) throw upErr;
+    throw new Error('المحل اتفتح بس بياناته لسه مترفعتش. افتحي البرنامج على الجهاز الأول وهو عليه نت، وجربي تاني');
+  }
   onStep('بفضّي الجهاز من البيانات التجريبية');
   await db.clearAll();
-  Object.assign(cfg, { shopId: a.shopId, shopName: shop?.name || '', email: email.trim() });
+  Object.assign(cfg, { shopId: a.shopId, shopName: shop?.name || '', email, admin: await isAdmin(sb) });
   await save();
   await db.putRemote('meta', { key: 'seeded', value: true });
   await db.putRemote('meta', { key: 'sizesV2', value: true });
@@ -506,6 +561,7 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
   // حساب الإيميل خلص شغله: الجهاز بعد كده بيدخل بحساب الرقم السري بتاع كل واحدة
   await sb.auth.signOut({ scope: 'local' }).catch(() => {});
   acct = null;
+  start();
   onStep('خلصت');
 }
 
@@ -524,7 +580,7 @@ export async function adminResume() {
 }
 export async function adminLogin(email, password) {
   const tmp = await adminClient();
-  const { error } = await tmp.auth.signInWithPassword({ email: email.trim(), password });
+  const { error } = await tmp.auth.signInWithPassword({ email: toEmail(email), password });
   if (error) return false;
   const { data: ok } = await tmp.rpc('is_admin');
   if (ok === true) return true;
@@ -536,10 +592,10 @@ export async function adminLogin(email, password) {
 export async function checkOwnerLogin(email, password) {
   if (!connected()) throw new Error('البرنامج مش مربوط بالسحابة على الجهاز ده');
   if (!navigator.onLine) throw new Error('محتاجة نت عشان نتأكد من الباسورد');
-  if (String(email).trim().toLowerCase() !== String(cfg.email || '').toLowerCase()) throw new Error('ده مش إيميل حساب المحل');
+  if (toEmail(email) !== String(cfg.email || '').toLowerCase()) throw new Error('ده مش يوزر حساب المحل');
   const L = await lib();
   const tmp = L.createClient(cfg.url, cfg.key, { auth: { persistSession: false, autoRefreshToken: false, storageKey: 'dc.sb.chk' } });
-  const { error } = await tmp.auth.signInWithPassword({ email: email.trim(), password });
+  const { error } = await tmp.auth.signInWithPassword({ email: toEmail(email), password });
   if (!error) await tmp.auth.signOut({ scope: 'local' }).catch(() => {});
   if (error) throw new Error(/invalid/i.test(error.message) ? 'الباسورد غلط' : msg(error));
 }

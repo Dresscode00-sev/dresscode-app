@@ -1,11 +1,12 @@
 // حسابي: مين داخلة، الإيميل والسحابة، الرقم السري، النسخة الاحتياطي، والخروج من الجهاز.
 import { esc, icon, $, toast, confirmBox, modal, stagger } from '../ui.js';
 import { db } from '../db.js';
-import { user, enabled, isOwner, soloName, lock } from '../auth.js';
+import { user, enabled, isOwner, soloName, lock, forgetMe, usesPassword, accountPassword, ownerId, people } from '../auth.js';
 import { avatar, askPin, changePinModal } from '../lock.js';
-import { connected, cloudInfo, cloudState, onCloud, syncNow, unlink } from '../cloud.js';
+import { connected, cloudInfo, cloudState, onCloud, syncNow, unlink, adminLogin, shopBlocked } from '../cloud.js';
 import { makeBackup, backupName, download, readBackup, restoreBackup, counts } from '../backup.js';
 import { settings } from '../store.js';
+import { adminOnce } from '../remember.js';
 
 export const title = 'حسابي';
 
@@ -21,6 +22,7 @@ export async function render(el, params, { navigate }) {
   const owner = isOwner();
   const info = connected() ? cloudInfo() : null;
   const s = await settings().catch(() => ({}));
+  const pw = usesPassword(u), team = people().length > 1;
   const shop = info?.shopName || s.shopName || '';
   el.innerHTML = `
   <div class="head"><div><h1>حسابي</h1><p>${owner ? 'حسابك، والسحابة، والنسخة الاحتياطي، والخروج من الجهاز ده.' : 'حسابك على الجهاز ده.'}</p></div></div>
@@ -31,7 +33,7 @@ export async function render(el, params, { navigate }) {
         <h2>${esc(u.name)}</h2>
         <p>${u.role === 'owner' ? 'صاحبة المحل · كل الصلاحيات' : `موظفة · ${u.perms.length} صلاحية`}</p>
         <div class="me-tags">
-          <span class="pill ${enabled() ? 'pill--ok' : 'pill--warn'}">${icon(enabled() ? 'lock' : 'alert')}${enabled() ? 'محمي برقم سري' : 'من غير رقم سري'}</span>
+          <span class="pill ${enabled() ? 'pill--ok' : 'pill--warn'}">${icon(enabled() ? 'lock' : 'alert')}${pw ? 'بيوزر وباسورد' : enabled() ? 'محمي برقم سري' : 'من غير حساب'}</span>
           <span class="pill ${info ? 'pill--ok' : ''}">${icon('cloud')}${info ? 'متربط بالسحابة' : 'على الجهاز ده بس'}</span>
         </div>
       </div>
@@ -42,24 +44,30 @@ export async function render(el, params, { navigate }) {
       ${info ? `
         <dl class="me-dl">
           <div><dt>المحل</dt><dd>${esc(shop || '—')}</dd></div>
-          <div><dt>الإيميل</dt><dd class="ltr">${esc(info.email || '—')}</dd></div>
+          <div><dt>اليوزر</dt><dd class="ltr">${esc(info.email || '—')}</dd></div>
           <div><dt>المزامنة</dt><dd id="me-sync">—</dd></div>
         </dl>
-        <p class="hint" style="margin:0">الإيميل ده بتدخلي بيه على أي جهاز جديد. على الجهاز ده كل واحدة بتدخل برقمها السري.</p>`
-      : `<p style="margin:0">مفيش إيميل لسه: البيانات محفوظة على الجهاز ده بس. لو الجهاز ضاع أو اتمسح، البيانات تضيع معاه.</p>
-        ${owner ? `<div class="me-acts"><a class="btn btn--gold" href="#/cloud">${icon('cloud')}اربطي المحل بإيميلك على السحابة</a></div>` : ''}`}
+        ${owner ? `<p class="hint" style="margin:0">اليوزر والباسورد دول بتدخلي بيهم من أي جهاز.${team ? ' والموظفات بيدخلوا بأرقامهم.' : ''}</p>` : ''}
+        ${owner && info.admin ? `<div class="me-acts"><button class="btn btn--dark" id="me-admin">${icon('grid')}لوحة المحلات</button></div>` : ''}`
+      : `<p style="margin:0">مفيش حساب على السحابة لسه: البيانات محفوظة على الجهاز ده بس. لو الجهاز ضاع أو اتمسح، البيانات تضيع معاه.</p>
+        ${owner ? `<div class="me-acts"><button class="btn btn--gold" id="me-new">${icon('user')}اعملي حساب للمحل</button></div>` : ''}`}
     </section>
 
     <section class="card st stack" style="gap:10px">
-      <h2 class="sec" style="margin:0">${icon('key')}الرقم السري</h2>
-      ${enabled() ? `
+      <h2 class="sec" style="margin:0">${icon('key')}${pw ? 'الباسورد' : 'الرقم السري'}</h2>
+      ${pw ? `
+        <p style="margin:0">${team ? 'لو هتسيبي الجهاز لموظفة، قفّلي وهي تدخل برقمها.' : 'قفّلي البرنامج لو هتسيبي الجهاز.'}</p>
+        <div class="me-acts">
+          <button class="btn btn--dark" id="me-lock">${icon('lock')}قفّلي${team ? ' (تبديل الحساب)' : ''}</button>
+          <button class="btn btn--ghost" id="me-pin">${icon('key')}غيّري الباسورد</button>
+        </div>`
+      : enabled() ? `
         <p style="margin:0">كل واحدة بتفتح البرنامج برقمها السري (6 أرقام)، وبيتقفل لوحده لو محدش استعمله.</p>
         <div class="me-acts">
           <button class="btn btn--dark" id="me-lock">${icon('lock')}قفّلي (تبديل الحساب)</button>
           <button class="btn btn--ghost" id="me-pin">${icon('key')}غيّري رقمك السري</button>
         </div>`
-      : `<p style="margin:0">البرنامج بيفتح على طول من غير رقم سري، لأنك لوحدك على الجهاز. لو هتضيفي موظفات أو تربطي السحابة هتعملي رقم سري.</p>
-        <div class="me-acts"><a class="btn btn--ghost" href="#/staff">${icon('shield')}اعملي رقم سري</a></div>`}
+      : `<p style="margin:0">لسه مفيش باسورد: أي حد ماسك الجهاز يقدر يفتح البرنامج. اعملي حساب وهيبقى ليكي يوزر وباسورد.</p>`}
     </section>
 
     ${owner ? `<section class="card st stack" style="gap:10px">
@@ -75,7 +83,7 @@ export async function render(el, params, { navigate }) {
 
     <section class="card st stack me-out" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('logout')}الخروج</h2>
-      ${owner ? `<p style="margin:0">${info ? 'الجهاز ده بيتفضى من بيانات المحل ويرجع لشاشة الدخول. البيانات بتفضل على السحابة، وتقدري تدخلي تاني بإيميلك.' : 'الجهاز ده بيتفضى ويرجع لشاشة الدخول. البيانات مش على السحابة، فلازم تنزّلي نسخة احتياطي الأول.'}</p>
+      ${owner ? `<p style="margin:0">${info ? 'الجهاز ده بيتفضى من بيانات المحل ويرجع لشاشة الدخول. البيانات بتفضل على السحابة، وتقدري تدخلي تاني باليوزر والباسورد.' : 'الجهاز ده بيتفضى ويرجع لشاشة الدخول. البيانات مش على السحابة، فلازم تنزّلي نسخة احتياطي الأول.'}</p>
         <div class="me-acts"><button class="btn btn--danger" id="me-out">${icon('logout')}اخرجي من الجهاز ده</button></div>`
       : `<p style="margin:0">لو هتسيبي الجهاز، قفّلي البرنامج والتانية تدخل برقمها.</p>
         <div class="me-acts"><button class="btn btn--danger" id="me-lock2">${icon('logout')}اخرجي (قفّلي)</button></div>`}
@@ -87,6 +95,16 @@ export async function render(el, params, { navigate }) {
 
   $('#me-lock', el)?.addEventListener('click', () => lock());
   $('#me-lock2', el)?.addEventListener('click', () => lock());
+  $('#me-new', el)?.addEventListener('click', async () => (await import('./cloud.js')).newAccount());
+  // نفس الحساب أدمن: اللوحة بتفتح من غير دخول تاني
+  $('#me-admin', el)?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    let p = await accountPassword();
+    if (!p) { if (!(await askPin('عشان تفتحي لوحة المحلات'))) return; p = await accountPassword(); }
+    b.disabled = true; adminOnce();
+    try { if (!(await adminLogin(ownerId(), p))) throw new Error('السيرفر مقبلش الحساب، أو مفيش نت'); location.href = 'admin.html'; }
+    catch (x) { toast(x.message, 'bad', 4000); b.disabled = false; }
+  });
   $('#me-pin', el)?.addEventListener('click', () => changePinModal());
   $('#me-bk', el)?.addEventListener('click', () => backupFlow(shop));
   $('#me-rs', el)?.addEventListener('click', () => restoreFlow());
@@ -166,6 +184,8 @@ export function restoreFlow() {
 async function wipeDevice() {
   if (connected()) await unlink().catch(() => {});
   await db.clearAll();
+  await forgetMe();
+  sessionStorage.removeItem('dc.solo');
   sessionStorage.removeItem('dc.session');
   localStorage.removeItem('dc.sb');
   location.hash = '#/';
@@ -174,16 +194,16 @@ async function wipeDevice() {
 
 async function logoutFlow(shop) {
   if (!isOwner()) return lock();
-  if (connected()) {
+  if (connected() && !shopBlocked()) {
     const st = cloudState();
     if (st.pending) {
       syncNow();
       await confirmBox('لسه فيه تعديلات مترفعتش', `فيه ${st.pending} تعديل على الجهاز ده لسه مطلعش على السحابة. استني النت يرفعهم (أو دوسي زامني)، وبعدين اخرجي. لو خرجتي دلوقتي هيضيعوا.`, { ok: 'تمام', tone: 'gold' });
       return;
     }
-    if (!(await confirmBox('تخرجي من الجهاز ده؟', 'بيانات المحل هتتشال من الجهاز ده بس، وهتفضل على السحابة. تقدري تدخلي تاني بإيميل المحل والباسورد.', { ok: 'اخرجي' }))) return;
+    if (!(await confirmBox('تخرجي من الجهاز ده؟', 'بيانات المحل هتتشال من الجهاز ده بس، وهتفضل على السحابة. تقدري تدخلي تاني باليوزر والباسورد.', { ok: 'اخرجي' }))) return;
   } else {
-    if (!(await confirmBox('البيانات على الجهاز ده بس', 'لو خرجتي من غير نسخة احتياطي، كل الفساتين والحجوزات والفلوس هتضيع ومش هترجع. هننزّل نسخة الأول.', { ok: 'نزّلي نسخة وكمّلي', tone: 'gold' }))) return;
+    if (!(await confirmBox('البيانات على الجهاز ده بس', (connected() ? 'المحل لسه مستني الموافقة، فمفيش حاجة اترفعت على السحابة. ' : '') + 'لو خرجتي من غير نسخة احتياطي، كل الفساتين والحجوزات والفلوس هتضيع ومش هترجع. هننزّل نسخة الأول.', { ok: 'نزّلي نسخة وكمّلي', tone: 'gold' }))) return;
     if (!(await backupFlow(shop))) return;
     if (!(await confirmBox('النسخة نزلت. تمسحي الجهاز؟', 'اتأكدي إن الملف نزل وإنك فاكرة الباسورد بتاعه. بعد كده الجهاز هيتفضى خالص.', { ok: 'امسحي واخرجي' }))) return;
   }

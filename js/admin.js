@@ -2,7 +2,7 @@
 // كل حاجة هنا بيتأكد منها السيرفر نفسه (is_admin): الصفحة دي لوحدها متقدرش تعمل حاجة لحد مش أدمن.
 // مفيش هنا ولا بيانات زباين ولا حجوزات: أرقام بس.
 import { PROJECT } from './project.js';
-import { adminStore, remember, remembered, savedEmail } from './remember.js';
+import { adminStore, toUser } from './remember.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,50 +35,23 @@ function msg(e) {
   return m || 'حصلت مشكلة';
 }
 
-function show(view) {
-  $('#login').hidden = view !== 'login';
-  $('#shops').hidden = view !== 'shops';
-  $('#me').hidden = view !== 'shops';
-}
-
-// ---------- الدخول ----------
-$('#em').value = savedEmail(); $('#rem').checked = remembered();
-$('#eye').addEventListener('click', () => {
-  const p = $('#pw'), on = p.type === 'password';
-  p.type = on ? 'text' : 'password';
-  $('#eye').classList.toggle('is-on', on); $('#eye').setAttribute('aria-pressed', String(on));
-  $('#eye').setAttribute('aria-label', on ? 'اخفي الباسورد' : 'إظهار الباسورد');
-});
-$('#lf').addEventListener('input', () => { $('#le').textContent = ''; });
-$('#lf').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const email = $('#em').value.trim(), password = $('#pw').value, err = $('#le'), b = $('#go');
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = 'اكتب الإيميل صح'; $('#em').focus(); return; }
-  if (!password) { err.textContent = 'اكتب الباسورد'; $('#pw').focus(); return; }
-  b.disabled = true; b.textContent = 'بدخل…';
-  try {
-    remember($('#rem').checked, email);
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) throw error;
-    $('#pw').value = '';
-    await enter();
-  } catch (ex) { err.textContent = msg(ex); }
-  finally { b.disabled = false; b.textContent = 'ادخل'; }
-});
-$('#out').addEventListener('click', async () => { await sb.auth.signOut().catch(() => {}); shops = []; $('#list').innerHTML = ''; show('login'); });
+// الدخول من شاشة البرنامج نفسها (entry.js): الصفحة دي بتفتح بس لو فيه جلسة أدمن
+const toLogin = () => { adminStore.removeItem('dc.admin'); location.replace('./?admin'); };
+$('#out').addEventListener('click', async () => { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); toLogin(); });
 
 async function enter() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return show('login');
+  if (!session) return toLogin();
   const { data: ok, error } = await sb.rpc('is_admin');
-  if (error || !ok) {
-    await sb.auth.signOut().catch(() => {});
-    show('login');
-    $('#le').textContent = error ? msg(error) : 'الحساب ده مش أدمن';
+  // النت فاصل أو السيرفر واقع: رسالة وزرار، مش رجوع لشاشة الدخول
+  if (error) {
+    $('#wait').innerHTML = `${esc(msg(error))} <button type="button" class="ad-btn ad-btn--ghost" id="again">جرب تاني</button>`;
+    $('#again').onclick = () => { $('#wait').textContent = 'بفتح اللوحة…'; enter(); };
     return;
   }
-  $('#me-mail').textContent = session.user.email || '';
-  show('shops');
+  if (!ok) return toLogin();
+  $('#me-mail').textContent = toUser(session.user.email);
+  $('#wait').hidden = true; $('#me').hidden = false; $('#shops').hidden = false;
   await load();
 }
 
@@ -139,7 +112,7 @@ function paint() {
         : `<button type="button" class="ad-btn ad-btn--gold" data-a="active" data-id="${esc(s.id)}">رجّع المحل</button>`;
     return `<article class="ad-card ${cls}" style="--i:${i}">
       <div class="ad-card__h"><h2>${esc(s.name)}</h2><span class="ad-chip ${cls}">${st}</span></div>
-      <p class="ad-card__mail" dir="ltr">${esc(s.owner_email || '—')}</p>
+      <p class="ad-card__mail" dir="ltr">${esc(toUser(s.owner_email) || '—')}</p>
       <dl class="ad-nums">
         <div><dt>اتسجل</dt><dd>${day(s.created_at)}</dd></div>
         <div><dt>الموظفين</dt><dd>${Number(s.staff) || 0}</dd></div>
@@ -185,4 +158,4 @@ $('#list').addEventListener('click', async (e) => {
   await load();
 });
 
-enter().catch(() => show('login'));
+enter().catch((e) => { $('#wait').textContent = msg(e); });

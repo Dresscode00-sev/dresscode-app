@@ -2,8 +2,8 @@
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, tabs, tabBar, askedTab } from '../ui.js';
 import { db } from '../db.js';
 import {
-  enabled, user, people, vaultOpen, setupOwner, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
-  newRecoveryCode, acctRecovery, bindAccount, lock, disableProtection, soloName, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
+  enabled, user, people, vaultOpen, usesPassword, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
+  newRecoveryCode, acctRecovery, bindAccount, lock, disableProtection, PERMS, PRESETS, presetOf, ALL, permLabel, PIN_LEN,
 } from '../auth.js';
 import { avatar, pinFields, readPins, askPin, changePinModal } from '../lock.js';
 import { connected, cloudInfo, checkOwnerLogin } from '../cloud.js';
@@ -14,7 +14,7 @@ const when = (t) => (t ? new Date(t).toLocaleString('ar-EG-u-nu-latn', { day: 'n
 export async function render(el, params, { navigate }) {
   if (!enabled()) return setup(el, navigate);
   if (!vaultOpen()) {
-    el.innerHTML = `<div class="empty st">${icon('lock')}<h2>اكتبي رقمك السري الأول</h2><p>عشان تعدّلي الموظفين والصلاحيات، البرنامج محتاج يتأكد إنك إنتي.</p><button class="btn btn--gold" id="un">${icon('key')}اكتبي الرقم</button></div>`;
+    el.innerHTML = `<div class="empty st">${icon('lock')}<h2>${usesPassword() ? 'اكتبي الباسورد الأول' : 'اكتبي رقمك السري الأول'}</h2><p>عشان تعدّلي الموظفين والصلاحيات، البرنامج محتاج يتأكد إنك إنتي.</p><button class="btn btn--gold" id="un">${icon('key')}${usesPassword() ? 'اكتبي الباسورد' : 'اكتبي الرقم'}</button></div>`;
     $('#un', el).onclick = async () => { if (await askPin('عشان تفتحي إعدادات الموظفين')) render(el, params, { navigate }); };
     return;
   }
@@ -40,34 +40,19 @@ function setup(el, navigate) {
     </section>
     <section class="card st stack" style="gap:14px">
       <h2 class="sec" style="margin:0">${icon('star')}ابدئي بحسابك إنتي</h2>
-      <p class="hint" style="margin:0">إنتي صاحبة المحل: معاكي كل الصلاحيات، وإنتي بس اللي تضيفي موظفين.</p>
-      <div class="f"><label for="on">اسمك</label><input class="in" id="on" placeholder="مثلاً: مدام هبة" autocomplete="off" value="${esc(soloName())}"></div>
-      ${pinFields('op', 'رقمك السري')}
-      <p class="hint" style="margin:0">اختاري رقم محدش يعرفه، ومش تاريخ ميلادك. هتكتبيه كل ما تفتحي البرنامج.</p>
-      <p class="hint bad" id="om" style="margin:0;min-height:1.3em"></p>
-      <button class="btn btn--gold btn--lg" id="go">${icon('shield')}احمي البرنامج</button>
+      <p class="hint" style="margin:0">يوزر وباسورد ليكي كصاحبة المحل، وبعدها تضيفي الموظفين وكل واحدة برقمها. البيانات اللي على الجهاز زي ما هي.</p>
+      <button class="btn btn--gold btn--lg" id="go">${icon('user')}اعملي حساب</button>
     </section>
   </div>`;
   stagger(el);
-  $('#go', el).onclick = async () => {
-    const name = $('#on', el).value.trim();
-    if (!name) { $('#om', el).textContent = 'اكتبي اسمك'; $('#on', el).focus(); return; }
-    const p = readPins(el, 'op'); if (p.error) { $('#om', el).textContent = p.error; return; }
-    const b = $('#go', el); b.disabled = true; b.innerHTML = `${icon('lock')}بجهّز التشفير…`;
-    try {
-      const code = await setupOwner(name, p.pin);
-      await showCode(code, true);
-      toast('البرنامج اتحمى. ضيفي الموظفين دلوقتي');
-      navigate('staff');
-    } catch (err) { $('#om', el).textContent = err.message; b.disabled = false; b.innerHTML = `${icon('shield')}احمي البرنامج`; }
-  };
+  $('#go', el).onclick = async () => (await import('./cloud.js')).newAccount();
 }
 
 // كود الاسترجاع: بيظهر مرة واحدة بس
 export function showCode(code, first) {
   return modal(`
     <h3 class="modal__t">${icon('key')} كود الاسترجاع</h3>
-    <p class="modal__p">${first ? 'لو نسيتي رقمك السري، الكود ده هو الطريقة الوحيدة ترجعي بيها. من غيره صور البطايق المتشفرة مش هتتفتح تاني.' : 'الكود القديم مبقاش شغال. احتفظي بالجديد ده بداله.'}</p>
+    <p class="modal__p">${first ? 'لو نسيتي الباسورد، الكود ده هو الطريقة الوحيدة ترجعي بيها. من غيره صور البطايق المتشفرة مش هتتفتح تاني.' : 'الكود القديم مبقاش شغال. احتفظي بالجديد ده بداله.'}</p>
     <div class="rcode" dir="ltr" id="rc">${esc(code)}</div>
     <div class="modal__acts" style="justify-content:center;margin:10px 0 4px"><button class="btn btn--ghost btn--sm" id="cp">${icon('check')}انسخيه</button></div>
     <ul class="hint" style="margin:6px 0 12px;padding-inline-start:18px;line-height:1.9">
@@ -127,17 +112,17 @@ async function list(el, navigate) {
         <select class="in" id="al">${[[2, 'دقيقتين'], [5, '5 دقايق'], [10, '10 دقايق'], [30, 'نص ساعة'], [60, 'ساعة'], [0, 'ميقفلش لوحده']].map(([v, l]) => `<option value="${v}"${v === lock$ ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <span class="hint">على الموبايل خليها قصيرة. لو حد ساب البرنامج مفتوح، بيقفل لوحده.</span></div>
       <div class="acts-row">
-        <button class="btn btn--ghost btn--sm" id="mypin">${icon('key')}غيّري رقمك السري</button>
+        <button class="btn btn--ghost btn--sm" id="mypin">${icon('key')}${usesPassword() ? 'غيّري الباسورد' : 'غيّري رقمك السري'}</button>
         <button class="btn btn--ghost btn--sm" id="rec">${icon('shield')}كود استرجاع جديد</button>
         <button class="btn btn--dark btn--sm" id="lk">${icon('lock')}قفّلي دلوقتي</button>
       </div>
-      ${all.length === 1 && !connected() ? `<p class="hint" style="margin:0">إنتي لوحدك ومفيش سحابة؟ تقدري تشيلي الرقم السري والبرنامج يفتح على طول. <button type="button" class="lock__link" id="nopin">شيلي الرقم السري</button></p>` : ''}
-      <div class="recbox ${acctRecovery() ? 'is-on' : ''}">
+      ${all.length === 1 && !connected() && !usesPassword() ? `<p class="hint" style="margin:0">إنتي لوحدك ومفيش سحابة؟ تقدري تشيلي الرقم السري والبرنامج يفتح على طول. <button type="button" class="lock__link" id="nopin">شيلي الرقم السري</button></p>` : ''}
+      ${usesPassword() ? '' : `<div class="recbox ${acctRecovery() ? 'is-on' : ''}">
         ${icon('shield')}
         <div><b>لو نسيتي رقمك السري</b>
           <span class="hint">${acctRecovery() ? `تقدري ترجعي بإيميل وباسورد حساب المحل (${esc(acctRecovery())}).` : connected() ? 'اربطيه بحساب المحل، فترجعي بالإيميل والباسورد بدل الكود.' : 'دلوقتي بكود الاسترجاع بس. لما تربطي البرنامج بالسحابة، تقدري ترجعي بحساب المحل.'}</span></div>
         ${connected() ? `<button class="btn btn--ghost btn--sm" id="bind">${acctRecovery() ? 'حدّثيه' : 'اربطيه'}</button>` : ''}
-      </div>
+      </div>`}
     </section>
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('info')}الحماية بتغطي إيه</h2>

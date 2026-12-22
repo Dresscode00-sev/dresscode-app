@@ -130,3 +130,5 @@ button{font:inherit;cursor:pointer}
 /* مفيش شريط سحب ظاهر */
 *{scrollbar-width:none}
 *::-webkit-scrollbar{display:none}
+.ad-wait{padding:64px 16px;text-align:center;color:inherit;opacity:.8}
+.ad-wait[hidden]{display:none}

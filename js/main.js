@@ -1,18 +1,20 @@
 // قلب البرنامج: القايمة، التنقل بين الشاشات، القفل والصلاحيات، والتحديث التلقائي.
 import { $, esc, icon, ripple, reduced, modal } from './ui.js';
 import { boot } from './store.js';
-import { initAuth, enabled, user, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
+import { initAuth, enabled, user, people, activePeople, usesPassword, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
-import { showEntry, closeEntry } from './entry.js';
+import { showEntry, closeEntry, entryOpen } from './entry.js';
 import { initShell, opened } from './shell.js';
 import { initCloud, onCloud, syncNow, connected, cloudInfo, sendErrors } from './cloud.js';
 import { initErrors, record } from './errors.js';
 import { who } from './views/me.js';
+import { forgetAdmin } from './remember.js';
 import { initMotion, reveal } from './motion.js';
 import { initQuick } from './quick.js';
 import { finishTrash } from './remove.js';
+import { updateFirst, watchUpdates, applyIdle } from './update.js';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -204,15 +206,20 @@ async function route() {
 
 export function navigate(to) { location.hash = '#/' + to; }
 
-// أول مرة على الجهاز: شاشة الدخول (حساب محل موجود، أو محل جديد). بعدها:
-// - من غير رقم سري (صاحبة المحل لوحدها): البرنامج بيفتح على طول
-// - برقم سري (فيه موظفين أو سحابة): شاشة القفل وكل واحدة برقمها
+// شاشة الدخول واحدة (entry.js): يوزر وباسورد لصاحبة المحل.
+// لو فيه موظفين بتظهر الأسامي الأول (lock.js): الموظفة برقمها، وصاحبة المحل بترجع لشاشة الدخول.
+function signInScreen() {
+  const o = people().find((u) => u.role === 'owner');
+  if (!enabled() || (activePeople().length === 1 && usesPassword(o))) return showEntry();
+  return showLock({ owner: usesPassword(o) ? () => showEntry({ back: { text: 'اختيار الاسم', go: signInScreen } }) : null });
+}
 async function gate() {
   if (signedIn()) { closeLock(); closeEntry(); }
+  else if (entryOpen()) return; // بيدخل دلوقتي: البيانات وهي بتنزل متفتحش شاشة الأسامي فوقيها
   if (!signedIn()) {
     cleanup?.(); cleanup = null;
     $('#view').innerHTML = '';
-    if (enabled()) await showLock(); else await showEntry();
+    await signInScreen();
     if (!signedIn()) return; // اللي فتح الشاشة هو اللي هيكمّل
   }
   opened();
@@ -228,6 +235,7 @@ async function start() {
   siteLink();
   ripple(document.body);
   initMotion(); initQuick();
+  await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث
   await boot();
   await initAuth();
   await initCloud();
@@ -236,7 +244,8 @@ async function start() {
   for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => navigate('me')); else meBtn(id); }
   addEventListener('hashchange', route);
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
-  onAuth(() => gate());
+  // البرنامج اتقفل: لوحة المحلات متفضلش مفتوحة للي هتمسك الجهاز بعدها
+  onAuth(() => { if (enabled() && !user()) { forgetAdmin(); applyIdle(); } gate(); });
   startIdle();
   // أول شاشة من الإعدادات: مرة واحدة أول ما البرنامج يفتح
   if (!sessionStorage.getItem('dc.started')) {
@@ -245,29 +254,13 @@ async function start() {
     if (st && location.hash.length < 3) history.replaceState(null, '', '#/' + st);
   }
   // قبل الدخول: عشان الجهاز الجديد يشتغل أوفلاين ويجيله التحديث وهو لسه على شاشة الدخول
-  registerSW().catch(() => {});
-  await gate();
+  watchUpdates().catch(() => {});
+  // جاية من لوحة المحلات: نفس شاشة الدخول، بس الدخول بيودّي على اللوحة
+  if (new URLSearchParams(location.search).has('admin')) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    showEntry({ admin: true, back: { text: 'البرنامج', go: gate } });
+  } else await gate();
   try { await navigator.storage?.persist?.(); } catch {}
-}
-
-// التحديث التلقائي: كل ما ترفعي نسخة جديدة، البرنامج بيعرضها بزرار "حدّث دلوقتي"
-async function registerSW() {
-  if (!('serviceWorker' in navigator) || location.hostname === 'localhost' && !location.search.includes('sw')) return;
-  const reg = await navigator.serviceWorker.register('sw.js');
-  const show = (w) => {
-    $('#update').hidden = false;
-    $('#update-go').onclick = () => w.postMessage('skip');
-  };
-  if (reg.waiting) show(reg.waiting);
-  reg.addEventListener('updatefound', () => {
-    const w = reg.installing;
-    w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); });
-  });
-  // أول زيارة مفيش نسخة قديمة: منعملش ريفرش عشان مايمسحش اللي بتكتبه في شاشة الدخول
-  const hadOld = !!navigator.serviceWorker.controller;
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld && !reloaded) { reloaded = true; location.reload(); } });
-  setInterval(() => reg.update(), 30 * 60 * 1000);
 }
 
 start();
