@@ -15,7 +15,7 @@ import { finishTrash } from './remove.js';
 import { initSound, sound } from './sound.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.9.1';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {

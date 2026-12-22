@@ -4,7 +4,6 @@ const N = { D4: 293.66, A4: 440, B4: 493.88, D5: 587.33, E5: 659.26, F5: 739.99,
 
 // كل صوت: [النغمة، بعد قد إيه، القوة، الطول]
 const S = {
-  tap: { p: 0, wet: 0.1, n: [[N.D6, 0, 0.05, 0.07]] },
   key: { p: 1, wet: 0.2, n: [[N.A5, 0, 0.09, 0.16]] },
   on: { p: 1, wet: 0.2, n: [[N.A5, 0, 0.07, 0.12], [N.D6, 0.06, 0.08, 0.2]] },
   off: { p: 1, wet: 0.2, n: [[N.D6, 0, 0.07, 0.12], [N.A5, 0.06, 0.07, 0.2]] },
@@ -73,12 +72,10 @@ export function sound(name) {
   }, 35);
 }
 
-const TAP = '.navi, .tab, .chip, .more__a, .seg button, .pick button, .me, .theme, .fab';
 export function initSound() {
   for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, wake, { capture: true, passive: true });
   document.addEventListener('click', (e) => {
     if (e.target.closest?.('[data-k]') && e.target.closest('.pad')) sound('key');
-    else if (e.target.closest?.(TAP)) sound('tap');
   }, true);
   document.addEventListener('change', (e) => { if (e.target.type === 'checkbox') sound(e.target.checked ? 'on' : 'off'); }, true);
   // رسالة الغلط تحت خانات الدخول والرقم السري والنوافذ
