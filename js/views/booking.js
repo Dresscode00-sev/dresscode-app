@@ -1,4 +1,5 @@
 // حجز واحد: عمل حجز جديد، تعديله، وكل اللي بيحصل بعد كده (تسليم، رجوع وفحص، فلوس، واتساب).
+import { sound } from '../sound.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
 import { db, uid } from '../db.js';
 import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
@@ -581,7 +582,7 @@ async function detail(el, b0, q, navigate) {
     });
     if (!r) return;
     await addPayment(b, r.kind, r.amount, r.method, r.note);
-    toast('اتسجلت');
+    toast('اتسجلت'); sound('coin');
     cur = await paint();
   }
 

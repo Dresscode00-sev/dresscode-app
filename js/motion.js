@@ -1,6 +1,7 @@
 // الأنيميشن المشترك: مؤشر بينزلق في القوايم والتبويبات، ظهور الكروت مع النزول، اهتزاز الغلط،
 // إعادة ترتيب ناعمة، احتفال صغير لما حاجة مهمة تخلص، وتغيير اللون بموجة من مكان الدوسة.
 import { icon, reduced, esc } from './ui.js';
+import { sound } from './sound.js';
 
 const EASE = 'cubic-bezier(.22,.9,.3,1)';
 
@@ -61,6 +62,7 @@ export function flip(box, mutate) {
 
 // علامة صح بترسم نفسها وحواليها شرار دهبي
 export function celebrate(text = '') {
+  sound('joy');
   if (reduced() || document.hidden) return;
   document.querySelector('.cele')?.remove();
   const c = document.createElement('div');

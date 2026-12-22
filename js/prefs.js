@@ -3,7 +3,7 @@
 // ملف عادي مش module، وبيتحمّل في الـ head: عشان الألوان تتظبط قبل ما أي حاجة تترسم.
 (() => {
   const KEY = 'dc.prefs';
-  const DEF = { theme: 'gold', mode: 'light', fs: 1, motion: true, start: '' };
+  const DEF = { theme: 'gold', mode: 'light', fs: 1, motion: true, vol: 0.7, start: '' };
   const THEMES = [
     ['gold', 'دهبي', '#D2AE67', '#0F0E0D', '#F8F4EE'], ['rose', 'وردي', '#D98CA0', '#170E11', '#FBF4F5'],
     ['emerald', 'زمردي', '#7DBE9C', '#0B1410', '#F3F8F5'], ['sapphire', 'أزرق', '#8FB0E0', '#0C111B', '#F4F6FB'],
@@ -17,6 +17,7 @@
     mode: ['light', 'dark', 'auto'].includes(p.mode) ? p.mode : DEF.mode,
     fs: SIZES.some(([n]) => n === p.fs) ? p.fs : DEF.fs,
     motion: p.motion !== false,
+    vol: [0, 0.35, 0.7, 1].includes(p.vol) ? p.vol : DEF.vol, // الصوت: 0 = مقفول
     start: ['', 'dresses', 'bookings', 'customers', 'money'].includes(p.start) ? p.start : '',
   });
   let cur;

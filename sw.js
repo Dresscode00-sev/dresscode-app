@@ -1,15 +1,17 @@
 // بيخلي البرنامج يفتح من غير نت، وبيجيب النسخة الجديدة لما تترفع.
 // غيّري الرقم ده مع كل نسخة جديدة عشان الأجهزة تعرف إن في تحديث.
-const CACHE = 'dresscode-app-0.8.0';
+const CACHE = 'dresscode-app-0.9.0';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/db.js', 'js/store.js', 'js/images.js', 'js/viewer.js', 'js/art.js', 'js/seed.js', 'js/publish.js', 'js/dates.js', 'js/bookings.js', 'js/bookui.js', 'js/customers.js', 'js/money.js', 'js/auth.js', 'js/lock.js', 'js/entry.js', 'js/shell.js', 'js/cloud.js', 'js/project.js', 'js/vendor/supabase.js',
-  'js/views/home.js', 'js/views/dresses.js', 'js/views/dress.js', 'js/views/site.js', 'js/views/settings.js', 'js/views/soon.js', 'js/views/bookings.js', 'js/views/booking.js', 'js/views/customers.js', 'js/views/customer.js', 'js/views/money.js', 'js/views/staff.js', 'js/views/cloud.js', 'js/views/me.js', 'js/backup.js', 'js/receipt.js', 'js/errors.js', 'js/prefs.js', 'js/remember.js', 'js/motion.js', 'js/quick.js', 'js/remove.js', 'js/update.js',
+  'js/views/home.js', 'js/views/dresses.js', 'js/views/dress.js', 'js/views/site.js', 'js/views/settings.js', 'js/views/soon.js', 'js/views/bookings.js', 'js/views/booking.js', 'js/views/customers.js', 'js/views/customer.js', 'js/views/money.js', 'js/views/staff.js', 'js/views/cloud.js', 'js/views/me.js', 'js/backup.js', 'js/receipt.js', 'js/errors.js', 'js/prefs.js', 'js/remember.js', 'js/motion.js', 'js/quick.js', 'js/remove.js', 'js/update.js', 'js/sound.js',
   'assets/icon-192.png', 'assets/icon-512.png', 'assets/favicon-48.png',
 ];
 
 // cache: 'reload' عشان النسخة الجديدة متتخلطش بملفات قديمة من كاش المتصفح
-self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' }))))));
+self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' }))))
+  // النسخ قبل 0.8 بتستنى حد يدوس "حدّث دلوقتي"، وشاشة دخولها مابتفهمش اليوزر. فالنسخة الجديدة بتشتغل من غير ما تستنى
+  .then(() => caches.keys()).then((ks) => { if (ks.some((k) => /^dresscode-app-0\.[0-7]\./.test(k))) return self.skipWaiting(); })));
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== 'dresscode-photos').map((k) => caches.delete(k)))).then(() => self.clients.claim())
 ));

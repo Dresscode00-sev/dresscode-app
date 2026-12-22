@@ -1,4 +1,5 @@
 // أدوات صغيرة للشاشات: أيقونات، تنبيهات، نوافذ، وأنيميشن.
+import { sound } from './sound.js';
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -60,6 +61,7 @@ export const icon = (name, cls = '') => name === 'tiktok'
 // تنبيه صغير بيطلع تحت
 // act: زرار جوه التنبيه زي "رجّعي"، ومعاه خط بيوري الوقت الفاضل
 export function toast(text, tone = 'ok', ms = 2600, act = null) {
+  sound(act ? 'away' : tone === 'bad' ? 'bad' : tone === 'info' ? 'info' : 'done');
   const t = document.createElement('div');
   t.className = `toast toast--${tone}`;
   t.innerHTML = `${icon(tone === 'bad' ? 'alert' : tone === 'info' ? 'info' : 'check')}<span>${esc(text)}</span>`;
@@ -85,7 +87,7 @@ export function modal(html, setup) {
     dlg.onclick = (e) => { if (e.target === dlg) done(null); };
     dlg.oncancel = (e) => { e.preventDefault(); done(null); };
     setup?.(box, done);
-    dlg.showModal();
+    dlg.showModal(); sound('open');
   });
 }
 

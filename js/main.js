@@ -12,9 +12,10 @@ import { forgetAdmin } from './remember.js';
 import { initMotion, reveal } from './motion.js';
 import { initQuick } from './quick.js';
 import { finishTrash } from './remove.js';
+import { initSound, sound } from './sound.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -234,7 +235,7 @@ async function start() {
   $('#ver').textContent = 'نسخة ' + VERSION;
   siteLink();
   ripple(document.body);
-  initMotion(); initQuick();
+  initMotion(); initQuick(); initSound();
   await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث
   await boot();
   await initAuth();
@@ -245,7 +246,8 @@ async function start() {
   addEventListener('hashchange', route);
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   // البرنامج اتقفل: لوحة المحلات متفضلش مفتوحة للي هتمسك الجهاز بعدها
-  onAuth(() => { if (enabled() && !user()) { forgetAdmin(); applyIdle(); } gate(); });
+  let inside = signedIn();
+  onAuth(() => { const now = signedIn(); if (now !== inside) { inside = now; sound(now ? 'hello' : 'lock'); } if (enabled() && !user()) { forgetAdmin(); applyIdle(); } gate(); });
   startIdle();
   // أول شاشة من الإعدادات: مرة واحدة أول ما البرنامج يفتح
   if (!sessionStorage.getItem('dc.started')) {

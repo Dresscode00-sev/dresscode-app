@@ -152,9 +152,12 @@ export function showEntry({ view = 'login', back = null, admin: toPanel = false 
     }
     const eye = e.target.closest('[data-eye]');
     if (eye) {
-      const p = $('#' + eye.dataset.eye, el), show = p.type === 'password';
-      p.type = show ? 'text' : 'password';
-      eye.classList.toggle('is-on', show); eye.setAttribute('aria-pressed', String(show)); eye.setAttribute('aria-label', show ? 'اخفي الباسورد' : 'إظهار الباسورد');
+      // الباسورد وتأكيده بيظهروا ويختفوا مع بعض
+      const show = $('#' + eye.dataset.eye, el).type === 'password';
+      for (const x of eye.closest('form').querySelectorAll('[data-eye]')) {
+        $('#' + x.dataset.eye, el).type = show ? 'text' : 'password';
+        x.classList.toggle('is-on', show); x.setAttribute('aria-pressed', String(show)); x.setAttribute('aria-label', show ? 'اخفي الباسورد' : 'إظهار الباسورد');
+      }
     }
   });
   el.addEventListener('input', (e) => { const f = e.target.closest('form'); if (f) errOf(f).textContent = ''; });

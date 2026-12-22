@@ -1,4 +1,5 @@
 // الفلوس: دخل الفترة، المصاريف، فين الفلوس دلوقتي، التأمينات لوحدها، واللي جاي.
+import { sound } from '../sound.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, tabs, tabBar, askedTab } from '../ui.js';
 import { onChange } from '../db.js';
 import { settings, money } from '../store.js';
@@ -217,8 +218,8 @@ export async function render(el) {
       } catch (err) { $('#me', box).textContent = err.message; }
     };
   });
-  $('#exp', el)?.addEventListener('click', async () => { const p = await entry('expense'); if (p) toast(`اتسجل مصروف ${m(p.amount)}`); });
-  $('#wd', el)?.addEventListener('click', async () => { const p = await entry('withdraw'); if (p) toast(`اتسجل ${KIND[p.kind].label} ${m(p.amount)}`); });
+  $('#exp', el)?.addEventListener('click', async () => { const p = await entry('expense'); if (p) { toast(`اتسجل مصروف ${m(p.amount)}`); sound('coin'); } });
+  $('#wd', el)?.addEventListener('click', async () => { const p = await entry('withdraw'); if (p) { toast(`اتسجل ${KIND[p.kind].label} ${m(p.amount)}`); sound('coin'); } });
 
   // ---------- عدّ الدرج ----------
   $('#box', el)?.addEventListener('click', async () => {

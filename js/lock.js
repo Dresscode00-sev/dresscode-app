@@ -254,7 +254,7 @@ function changePassword() {
   return modal(`<h3 class="modal__t">${icon('lock')} غيّري الباسورد</h3>
     <form class="stack" style="gap:12px" id="cpf" novalidate>
       <div class="f"><label for="op">الباسورد الحالي</label><input class="in in--ltr" id="op" type="password" autocomplete="current-password"></div>
-      <div class="f"><label for="np1">الباسورد الجديد <span class="hint">10 حروف على الأقل</span></label><input class="in in--ltr" id="np1" type="password" autocomplete="new-password"></div>
+      <div class="f"><label for="np1">الباسورد الجديد <span class="hint">10 حروف على الأقل</span></label><div class="pinw"><input class="in in--ltr" id="np1" type="password" autocomplete="new-password"><button type="button" class="pin__eye" data-pin-eye="np" aria-pressed="false" aria-label="إظهار الباسورد">${EYE}</button></div></div>
       <div class="f"><label for="np2">اكتبيه تاني</label><input class="in in--ltr" id="np2" type="password" autocomplete="new-password"></div>
       <p class="hint bad" id="pm" style="margin:0;min-height:1.3em"></p>
       <div class="modal__acts"><button class="btn btn--gold" type="submit">غيّري</button><button class="btn btn--ghost" type="button" data-no>لأ</button></div>

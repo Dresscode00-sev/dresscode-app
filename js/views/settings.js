@@ -9,6 +9,7 @@ import { connected, cloudInfo } from '../cloud.js';
 import { db } from '../db.js';
 import { backupFlow, restoreFlow } from './me.js';
 import { themeWave } from '../motion.js';
+import { sound } from '../sound.js';
 import { remembered, savedEmail, remember, toUser } from '../remember.js';
 import { forgetMe } from '../auth.js';
 
@@ -47,6 +48,11 @@ export async function render(el) {
         <h2 class="sec" style="margin:0">حجم الخط</h2>
         ${pick('fs', P.SIZES, p.fs, 'حجم الخط')}
         <div class="set-prev"><div><b>فستان زفاف W-001</b><span>الإيجار ${money(1500, s.currency)}</span></div><span class="pill t-ok">متاح</span></div>
+      </section>
+      <section class="card st stack" style="gap:14px">
+        <h2 class="sec" style="margin:0">الأصوات <small>على الجهاز ده بس</small></h2>
+        ${pick('vol', [[0, 'مقفولة'], [0.35, 'هادية'], [0.7, 'عادية'], [1, 'واضحة']], p.vol, 'درجة الصوت')}
+        <p class="hint" style="margin:0">نغمات خفيفة مع الحجز والدفع والحفظ والدخول.</p>
       </section>
       <section class="card st stack" style="gap:14px">
         <h2 class="sec" style="margin:0">فتح البرنامج</h2>
@@ -180,7 +186,7 @@ export async function render(el) {
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; history.replaceState(null, '', '#/settings?t=' + tab); paint(true); b.scrollIntoView({ block: 'nearest', inline: 'center' }); return; }
-    if (b.dataset.pref) { const k = b.dataset.pref; const go = () => P.set({ [k]: k === 'fs' ? Number(b.dataset.v) : b.dataset.v }); if (k === 'fs') go(); else themeWave(e, go); b.parentElement.querySelectorAll('[data-pref]').forEach((x) => x.setAttribute('aria-checked', x === b)); return; }
+    if (b.dataset.pref) { const k = b.dataset.pref; const go = () => P.set({ [k]: ['fs', 'vol'].includes(k) ? Number(b.dataset.v) : b.dataset.v }); if (k === 'vol') { go(); sound('joy'); } else if (k === 'fs') go(); else themeWave(e, go); b.parentElement.querySelectorAll('[data-pref]').forEach((x) => x.setAttribute('aria-checked', x === b)); return; }
     if (b.id === 'p-reset') { P.set(P.DEF); paint(); toast('رجع الشكل الأصلي'); return; }
     if (b.id === 'd-bk') { if (await backupFlow(cloudInfo()?.shopName || web.brand.name)) paint(); return; }
     if (b.id === 'd-rs') { restoreFlow(); return; }
