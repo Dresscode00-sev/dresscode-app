@@ -1,5 +1,5 @@
 // الموظفين والصلاحيات: أول مرة صاحبة المحل بتعمل حسابها، وبعدين بتضيف الموظفين وتحدد كل واحدة تعمل إيه.
-import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
+import { esc, icon, $, $$, toast, modal, confirmBox, stagger, tabs, tabBar, askedTab } from '../ui.js';
 import { db } from '../db.js';
 import {
   enabled, user, people, vaultOpen, setupOwner, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
@@ -103,7 +103,8 @@ async function list(el, navigate) {
     <div><h1>الموظفين</h1><p>${all.length} ${all.length === 1 ? 'حساب' : 'حسابات'} · البرنامج بيقفل لوحده ${lock$ ? `بعد ${lock$} دقيقة من غير استخدام` : '— القفل التلقائي مقفول'}</p></div>
     <div class="head__acts"><a class="btn btn--gold" href="#/staff/new">${icon('plus')}موظفة جديدة</a></div>
   </div>
-  <div class="sgrid">${all.map((u) => {
+  ${tabBar([['team', 'الفريق', 'users', all.length], ['safe', 'الأمان', 'lock'], ['log', 'السجل', 'clock']])}
+  <div class="sgrid" data-pane="team">${all.map((u) => {
     const pre = u.role === 'owner' ? null : presetOf(u.perms);
     const l = lastOf(u.id);
     return `<a class="scard st${u.role === 'owner' ? ' scard--owner' : ''}${u.active === false ? ' is-off' : ''}" href="#/staff/${u.role === 'owner' ? '' : u.id}" ${u.role === 'owner' ? 'data-owner' : ''}>
@@ -119,7 +120,7 @@ async function list(el, navigate) {
     <a class="scard scard--add st" href="#/staff/new">${icon('plus')}<b>ضيفي موظفة</b><small class="hint">اسم ورقم سري وصلاحيات</small></a>
   </div>
 
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start;margin-top:20px">
+  <div class="set-g" data-pane="safe">
     <section class="card st stack" style="gap:12px">
       <h2 class="sec" style="margin:0">${icon('lock')}الأمان</h2>
       <div class="f"><label for="al">البرنامج يقفل لوحده بعد</label>
@@ -142,15 +143,16 @@ async function list(el, navigate) {
       <h2 class="sec" style="margin:0">${icon('info')}الحماية بتغطي إيه</h2>
       <p style="margin:0"><b>متشفر بجد:</b> صور البطايق ومفتاح GitHub. محدش يفتحهم غير اللي معاها الصلاحية، حتى لو حد فتح ملفات المتصفح.</p>
       <p style="margin:0"><b>ممنوع من الشاشات والزراير:</b> الفلوس، المسح، الإلغاء، الإعدادات… الموظفة مش هتلاقيهم أصلاً.</p>
-      <p class="hint" style="margin:0">البيانات نفسها لسه على الجهاز ده. لما نعمل المزامنة السحابية، الصلاحيات هتتطبق على السيرفر كمان، فحتى حد فاهم في البرمجة مش هيوصل لحاجة مش بتاعته.</p>
+      <p class="hint" style="margin:0">${connected() ? 'والسيرفر نفسه بيراجع الصلاحيات، فاللي ملهاش صلاحية متقدرش تعدّل حتى من برة البرنامج.' : 'لما تربطي المحل بالسحابة، السيرفر كمان بيراجع الصلاحيات.'}</p>
     </section>
   </div>
 
-  <section class="card st" style="margin-top:20px">
+  <section class="card st" data-pane="log">
     <h2 class="sec">${icon('clock')}آخر حاجات حصلت <small>باسم اللي عملتها</small></h2>
-    <div class="log">${log.slice(0, 12).map((l) => `<div><span><b>${esc(l.by)}</b> · ${esc(l.text)}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه مفيش حاجة.</p>'}</div>
+    <div class="log">${log.slice(0, 40).map((l) => `<div><span><b>${esc(l.by)}</b> · ${esc(l.text)}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه مفيش حاجة.</p>'}</div>
   </section>`;
   stagger(el);
+  tabs(el, 'staff', askedTab());
   $('[data-owner]', el)?.addEventListener('click', (e) => { e.preventDefault(); toast('صاحبة المحل معاها كل الصلاحيات', 'info'); });
   $('#al', el).onchange = async (e) => { await setAutoLock(e.target.value); toast('اتحفظ'); list(el, navigate); };
   $('#mypin', el).onclick = () => changePinModal();

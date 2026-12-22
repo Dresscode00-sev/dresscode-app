@@ -32,6 +32,7 @@
       <div class="ad-f"><label for="em">الإيميل</label><input id="em" type="email" autocomplete="username" dir="ltr" spellcheck="false"></div>
       <div class="ad-f ad-f--pw"><label for="pw">الباسورد</label><input id="pw" type="password" autocomplete="current-password" dir="ltr">
         <button type="button" class="ad-eye" id="eye" aria-label="إظهار الباسورد" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="18" height="18" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+      <label class="ad-rem"><input type="checkbox" id="rem"> افتكرني على الجهاز ده</label>
       <p class="ad-err" id="le" aria-live="assertive"></p>
       <button class="ad-btn ad-btn--gold ad-btn--lg" type="submit" id="go">ادخل</button>
     </form>
@@ -52,6 +53,12 @@
     </div>
     <p class="ad-err" id="se" aria-live="assertive"></p>
     <div class="ad-list" id="list" aria-live="polite"></div>
+
+    <div class="ad-head ad-head--sub">
+      <div><h2>أخطاء البرنامج</h2><p id="er-sum">آخر 14 يوم من كل المحلات. رسالة الخطأ ومكانه بس، من غير أي بيانات زباين.</p></div>
+      <button type="button" class="ad-btn ad-btn--ghost" id="er-clear" hidden>امسح السجل</button>
+    </div>
+    <div class="ad-errs" id="errs" aria-live="polite"></div>
   </section>
 </main>
 

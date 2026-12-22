@@ -84,8 +84,10 @@ export async function boot() {
 }
 
 // أي إعداد جديد بيتضاف في نسخة جديدة بياخد قيمته الافتراضية، من غير ما يمسح اللي اتعدّل قبل كده
+let curNow = DEFAULT_SETTINGS.currency; // عملة المحل، لأي رقم اتكتب من غير ما حد يحدد عملته
 export async function settings() {
   const s = await db.meta('settings', {});
+  curNow = s.currency || DEFAULT_SETTINGS.currency;
   return { ...structuredClone(DEFAULT_SETTINGS), ...s, templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
 }
 export const DEFAULT_TEMPLATES = DEFAULT_SETTINGS.templates;
@@ -99,8 +101,13 @@ export async function site() {
 }
 export async function saveSite(s) { await db.setMeta('site', s); await db.setMeta('siteDirty', true); }
 
+// فساتين اتمسحت ولسه في مهلة الرجوع (js/remove.js): مخفية من كل الشاشات
+const TRASH = 'dc.trash';
+export function trashed() { try { return new Set(JSON.parse(localStorage.getItem(TRASH)) || []); } catch { return new Set(); } }
+export function setTrashed(id, on) { const t = trashed(); if (on) t.add(id); else t.delete(id); localStorage.setItem(TRASH, JSON.stringify([...t])); }
 export async function dresses() {
-  const all = await db.all('dresses');
+  const hide = trashed();
+  const all = (await db.all('dresses')).filter((d) => !hide.has(d.id));
   return all.sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
 }
 
@@ -149,4 +156,4 @@ export function normalizePhone(v) {
 }
 export const validPhone = (p) => /^\d{10,15}$/.test(p);
 
-export const money = (n, cur = 'ج.م') => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('ar-EG-u-nu-latn')} ${cur}`);
+export const money = (n, cur = curNow) => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('ar-EG-u-nu-latn')} ${cur}`);

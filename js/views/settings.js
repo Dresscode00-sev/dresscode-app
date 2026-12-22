@@ -1,18 +1,81 @@
+// الإعدادات: المظهر (على الجهاز ده لأي حد)، وإعدادات المحل (بصلاحية الإعدادات)، والجهاز والبيانات.
 import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
-import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES, sortSizes } from '../store.js';
+import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES, sortSizes, site, saveSite, normalizePhone, validPhone, money } from '../store.js';
 import { TEMPLATE_LABELS } from '../bookings.js';
+import { DEFAULT_TERMS } from '../receipt.js';
 import { VERSION } from '../main.js';
-import { isOwner, enabled, people } from '../auth.js';
+import { isOwner, enabled, people, can, canAny, autoLock, setAutoLock } from '../auth.js';
+import { connected, cloudInfo } from '../cloud.js';
+import { db } from '../db.js';
+import { backupFlow, restoreFlow } from './me.js';
+import { themeWave } from '../motion.js';
+import { remembered, savedEmail, remember } from '../remember.js';
 
 export const title = 'الإعدادات';
 
+const TABS = [
+  ['look', 'المظهر', 'eye'], ['shop', 'المحل والعملة', 'cash', 1], ['dresses', 'الفساتين', 'dress', 1],
+  ['booking', 'الحجز والعقد', 'calendar', 1], ['msgs', 'رسايل الواتساب', 'wa', 1], ['device', 'الجهاز والبيانات', 'desktop'],
+];
+const CURRENCIES = [['ج.م', 'جنيه مصري'], ['ر.س', 'ريال سعودي'], ['د.إ', 'درهم إماراتي'], ['د.ك', 'دينار كويتي'], ['ر.ق', 'ريال قطري'], ['د.ب', 'دينار بحريني'], ['ر.ع', 'ريال عماني'], ['د.أ', 'دينار أردني'], ['د.ل', 'دينار ليبي'], ['د.ع', 'دينار عراقي'], ['$', 'دولار'], ['€', 'يورو']];
+const LOCKS = [[2, 'دقيقتين'], [5, '5 دقايق'], [10, '10 دقايق'], [30, 'نص ساعة'], [60, 'ساعة'], [0, 'ميقفلش لوحده']];
+const plain = (v) => (String(v || '').startsWith('[') ? '' : v || ''); // [عنوان المحل] = لسه ماتكتبش
+const pick = (key, list, cur, label) => `<div class="pick" role="radiogroup" aria-label="${label}">${list.map(([v, l]) => `<button type="button" role="radio" aria-checked="${v === cur}" data-pref="${key}" data-v="${esc(v)}">${l}</button>`).join('')}</div>`;
+
 export async function render(el) {
+  const P = window.dcPrefs;
+  const full = can('settings');
   const s = await settings();
   const used = await dresses();
-  const paint = () => {
-    el.innerHTML = `
-    <div class="head"><div><h1>الإعدادات</h1><p>الأنواع والمقاسات، مواعيد الحجز، طرق الدفع، ورسايل الواتساب.</p></div></div>
-    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));align-items:start">
+  const web = await site();
+  const lastBk = await db.meta('lastBackup', null);
+  const tabs = TABS.filter((t) => !t[3] || full);
+  const ask = new URLSearchParams(location.hash.split('?')[1] || '').get('t');
+  let tab = tabs.some(([k]) => k === ask) ? ask : 'look';
+
+  const VIEW = {
+    look() {
+      const p = P.get();
+      return `
+      <section class="card st stack set-w" style="gap:14px">
+        <h2 class="sec" style="margin:0">لون البرنامج <small>على الجهاز ده بس</small></h2>
+        <div class="themes" role="radiogroup" aria-label="لون البرنامج">${P.THEMES.map(([k, l, a, b, c]) => `<button type="button" class="theme" role="radio" aria-checked="${k === p.theme}" data-pref="theme" data-v="${k}"><i style="--t0:${a};--t1:${b};--t2:${c}"><span></span></i>${l}</button>`).join('')}</div>
+        ${pick('mode', [['light', 'فاتح'], ['dark', 'غامق'], ['auto', 'زي الجهاز']], p.mode, 'فاتح أو غامق')}
+      </section>
+      <section class="card st stack" style="gap:14px">
+        <h2 class="sec" style="margin:0">حجم الخط</h2>
+        ${pick('fs', P.SIZES, p.fs, 'حجم الخط')}
+        <div class="set-prev"><div><b>فستان زفاف W-001</b><span>الإيجار ${money(1500, s.currency)}</span></div><span class="pill t-ok">متاح</span></div>
+      </section>
+      <section class="card st stack" style="gap:14px">
+        <h2 class="sec" style="margin:0">فتح البرنامج</h2>
+        <div class="f"><label for="p-start">أول شاشة تظهر</label><select class="in" id="p-start">${[['', 'الرئيسية', 1], ['bookings', 'الحجوزات', 1], ['dresses', 'الفساتين', 1], ['customers', 'العملاء', can('customer.view')], ['money', 'الفلوس', canAny(['money.view', 'money.expense', 'money.withdraw', 'money.count'])]].filter((x) => x[2]).map(([v, l]) => `<option value="${v}"${v === p.start ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+        <label class="toggle"><span><b>الحركة والأنيميشن</b><small>اقفليها لو الجهاز بطيء</small></span><span class="sw"><input type="checkbox" id="p-motion"${p.motion ? ' checked' : ''}><i></i></span></label>
+        <button type="button" class="btn btn--ghost btn--sm" id="p-reset" style="justify-self:start;align-self:start">${icon('refresh')}رجّعي الشكل الأصلي</button>
+      </section>`;
+    },
+    shop() {
+      const known = CURRENCIES.some(([c]) => c === s.currency);
+      return `
+      ${can('site.edit') ? `<section class="card st stack" style="gap:14px">
+        <h2 class="sec" style="margin:0">بيانات المحل</h2>
+        <div class="f"><label for="b-name">اسم المحل <span class="hint">بيتطبع على العقد</span></label><input class="in" id="b-name" data-brand="name" maxlength="80" value="${esc(web.brand.name)}"></div>
+        <div class="fgrid">
+          <div class="f"><label for="b-phone">التليفون</label><input class="in in--ltr" id="b-phone" data-brand="phone" inputmode="tel" value="${esc(web.brand.phone)}"></div>
+          <div class="f"><label for="b-wa">الواتساب</label><input class="in in--ltr" id="b-wa" data-brand="whatsapp" inputmode="tel" value="${esc(web.brand.whatsapp)}"></div>
+        </div>
+        <div class="f"><label for="b-addr">العنوان <span class="hint">في العقد والرسايل</span></label><input class="in" id="b-addr" data-brand="address" value="${esc(plain(web.brand.address))}"></div>
+        <p class="hint" style="margin:0">نفس البيانات بتظهر على موقع الفساتين بعد ما تنشري من <a href="#/site">شاشة الموقع</a>.</p>
+      </section>` : ''}
+      <section class="card st stack" style="gap:14px">
+        <h2 class="sec" style="margin:0">${icon('cash')}العملة</h2>
+        <div class="f"><label for="cur">عملة المحل</label><select class="in" id="cur">${CURRENCIES.map(([c, l]) => `<option value="${c}"${c === s.currency ? ' selected' : ''}>${l} (${c})</option>`).join('')}<option value="*"${known ? '' : ' selected'}>عملة تانية</option></select></div>
+        <div class="f" id="cur-f"${known ? ' hidden' : ''}><label for="cur-x">اكتبي رمز العملة</label><input class="in" id="cur-x" maxlength="8" value="${known ? '' : esc(s.currency)}"></div>
+        <div class="set-prev"><div><span class="hint">هتظهر كده</span><b id="cur-p">${money(1500, s.currency)}</b></div></div>
+        <p class="hint" style="margin:0">بيتغير الرمز بس. الأرقام المتسجلة مابتتحوّلش.</p>
+      </section>`;
+    },
+    dresses: () => `
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">${icon('dress')}أنواع الفساتين</h2>
         <p class="hint" style="margin:0">الحرف هو أول الكود: زفاف W يعني W-001، W-002…</p>
@@ -24,7 +87,8 @@ export async function render(el) {
         <p class="hint" style="margin:0">دي اللي بتظهر لما تضيفي فستان، وفي فلتر المقاس على الموقع. بتترتب لوحدها: S ثم M ثم L ثم XL.</p>
         <div class="chips">${s.sizes.map((z, i) => `<span class="chip">${esc(z)} <button type="button" data-zdel="${i}" aria-label="امسحي ${esc(z)}" style="border:0;background:none;cursor:pointer;color:var(--mute);padding:0 2px">✕</button></span>`).join('')}</div>
         <div style="display:flex;gap:8px"><input class="in" id="z-new" placeholder="مقاس جديد"><button class="btn btn--dark" id="z-add">ضيفي</button></div>
-      </section>
+      </section>`,
+    booking: () => `
       <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">${icon('calendar')}الحجوزات</h2>
         <div class="fgrid">
@@ -36,29 +100,71 @@ export async function render(el) {
         <div class="chips">${s.methods.map((m, i) => `<span class="chip">${esc(m)} <button type="button" data-mdel="${i}" aria-label="امسحي ${esc(m)}" style="border:0;background:none;cursor:pointer;color:var(--mute);padding:0 2px">✕</button></span>`).join('')}</div>
         <div style="display:flex;gap:8px"><input class="in" id="m-new" placeholder="طريقة دفع جديدة"><button class="btn btn--dark" id="m-add">ضيفي</button></div>
       </section>
+      <section class="card st stack" style="gap:12px;">
+        <h2 class="sec" style="margin:0">${icon('print')}شروط العقد المطبوع</h2>
+        <p class="hint" style="margin:0">بتتطبع في عقد الإيجار تحت تفاصيل الحجز، وكل سطر شرط لوحده. العميلة بتمضي تحتها. ${s.receiptTerms != null && s.receiptTerms !== DEFAULT_TERMS ? `<button type="button" class="hint" id="terms-reset" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</p>
+        <textarea class="in" id="terms" rows="6">${esc(s.receiptTerms ?? DEFAULT_TERMS)}</textarea>
+      </section>`,
+    msgs: () => `
       <section class="card st stack" style="gap:12px;grid-column:1/-1">
         <h2 class="sec" style="margin:0">${icon('wa')}رسايل الواتساب</h2>
         <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
-        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} ${s.templates[k] !== DEFAULT_TEMPLATES[k] ? `<button type="button" class="hint" data-treset="${k}" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</label><textarea class="in" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} ${s.templates[k] !== DEFAULT_TEMPLATES[k] ? `<button type="button" class="hint" data-treset="${k}" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</label><textarea class="in wa-box" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
+      </section>`,
+    device: () => `
+      ${isOwner() ? `<section class="card st stack" style="gap:12px">
+        <h2 class="sec" style="margin:0">${icon('archive')}نسخة احتياطي على الجهاز</h2>
+        <p style="margin:0">ملف واحد متشفر فيه كل حاجة بالصور. ${lastBk ? `آخر نسخة: ${new Date(lastBk).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' })}.` : 'لسه منزلتيش أي نسخة.'}</p>
+        <div class="me-acts"><button type="button" class="btn btn--gold" id="d-bk">${icon('download')}نزّلي نسخة</button>${connected() ? '' : `<button type="button" class="btn btn--ghost" id="d-rs">${icon('upload')}رجّعي نسخة</button>`}</div>
       </section>
-      ${isOwner() ? `<a class="card st stack sx-link" href="#/staff" style="gap:8px">
-        <h2 class="sec" style="margin:0">${icon('shield')}الموظفين والصلاحيات</h2>
-        <p style="margin:0">${enabled() ? `فيه ${people().length} حساب. ضيفي موظفة أو غيّري صلاحياتها.` : 'البرنامج لسه مفتوح لأي حد. اعملي رقم سري ليكي وللموظفين.'}</p>
-        <span class="btn btn--dark btn--sm" style="justify-self:start">${enabled() ? 'افتحي' : 'احمي البرنامج'}</span>
-      </a>` : ''}
-      <section class="card st stack" style="gap:8px">
+      <section class="card st stack" style="gap:12px">
+        <h2 class="sec" style="margin:0">${icon('lock')}القفل والموظفين</h2>
+        ${enabled() ? `<div class="f"><label for="d-lock">البرنامج يقفل لوحده بعد</label><select class="in" id="d-lock">${LOCKS.map(([v, l]) => `<option value="${v}"${v === autoLock() ? ' selected' : ''}>${l}</option>`).join('')}</select></div>` : '<p style="margin:0">البرنامج مفتوح لأي حد ماسك الجهاز.</p>'}
+        <a class="btn btn--ghost" href="#/staff" style="align-self:start">${icon('shield')}${enabled() ? `الموظفين والصلاحيات (${people().length})` : 'اعملي رقم سري'}</a>
+      </section>
+      <section class="card st stack" style="gap:12px">
+        <h2 class="sec" style="margin:0">${icon('cloud')}السحابة</h2>
+        <p style="margin:0">${connected() ? `متربط بحساب <b dir="ltr">${esc(cloudInfo()?.email || '')}</b>` : 'البيانات محفوظة على الجهاز ده بس.'}</p>
+        <a class="btn btn--ghost" href="#/cloud" style="align-self:start">${icon('cloud')}${connected() ? 'إعدادات السحابة' : 'اربطي المحل بالسحابة'}</a>
+      </section>` : ''}
+      <section class="card st stack" style="gap:12px">
         <h2 class="sec" style="margin:0">عن البرنامج</h2>
-        <p style="margin:0">نسخة ${VERSION}. البرنامج بيتحدّث لوحده: لما تنزل نسخة جديدة هيظهرلك زرار "حدّث دلوقتي".</p>
-        <p class="hint" style="margin:0">كل البيانات محفوظة على الجهاز ده دلوقتي. المزامنة بين الأجهزة والموبايل هتتضاف لما نربط قاعدة البيانات السحابية.</p>
-      </section>
-    </div>`;
-    stagger(el);
+        <p style="margin:0">نسخة ${VERSION}. لما تنزل نسخة جديدة هيظهرلك زرار "حدّث دلوقتي".</p>
+        <p class="hint" style="margin:0" id="d-size"></p>
+        ${isOwner() && remembered() ? `<p style="margin:0">الإيميل المحفوظ للدخول: <b dir="ltr">${esc(savedEmail())}</b></p><button type="button" class="btn btn--ghost btn--sm" id="d-forget" style="align-self:start">انسي الإيميل ده</button>` : ''}
+        <a class="btn btn--ghost btn--sm" href="#/me" style="align-self:start">${icon('user')}حسابي والخروج</a>
+      </section>`,
   };
-  paint();
+
+  el.innerHTML = `
+  <div class="head"><div><h1>الإعدادات</h1></div></div>
+  <div class="set-tabs" role="tablist">${tabs.map(([k, l, ic]) => `<button type="button" class="chip" role="tab" data-tab="${k}">${icon(ic)}${l}</button>`).join('')}</div>
+  <div class="set-g" id="set-b" role="tabpanel"></div>`;
+  const body = $('#set-b', el);
+  const paint = (anim = false) => {
+    el.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', on); });
+    body.innerHTML = VIEW[tab]();
+    if (anim) stagger(body); else body.querySelectorAll('.st').forEach((x) => x.classList.remove('st'));
+    if (tab === 'device') navigator.storage?.estimate?.().then((q) => { const b = $('#d-size', body); if (b && q.usage) b.textContent = `المساحة المستعملة على الجهاز: ${(q.usage / 1048576).toFixed(1)} ميجا`; }).catch(() => {});
+  };
+  paint(true);
   const save = async () => { await saveSettings(s); };
+  const setCur = async (v) => { s.currency = v; await save(); $('#cur-p', el).textContent = money(1500, v); toast('العملة اتغيرت'); };
   el.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.id === 'p-start') { P.set({ start: t.value }); toast('اتحفظ'); return; }
+    if (t.id === 'p-motion') { P.set({ motion: t.checked }); return; }
+    if (t.id === 'd-lock') { try { await setAutoLock(t.value); toast('اتحفظ'); } catch (ex) { toast(ex.message, 'bad'); } return; }
+    if (t.id === 'cur') { const x = t.value === '*'; $('#cur-f', el).hidden = !x; if (x) $('#cur-x', el).focus(); else await setCur(t.value); return; }
+    if (t.id === 'cur-x') { const v = t.value.trim(); if (v) await setCur(v); return; }
+    if (t.dataset.brand) {
+      const k = t.dataset.brand; let v = t.value.trim();
+      if (k === 'name' && !v) { toast('اسم المحل مينفعش يبقى فاضي', 'bad'); t.value = web.brand.name; return; }
+      if (k === 'whatsapp' && v) { v = normalizePhone(v); if (!validPhone(v)) { toast('رقم الواتساب مش مظبوط', 'bad'); t.value = web.brand.whatsapp; return; } t.value = v; }
+      web.brand[k] = v; await saveSite(web); toast('اتحفظ'); return;
+    }
     if (t.dataset.num) { s[t.dataset.num] = Math.max(0, Math.min(14, parseInt(t.value, 10) || 0)); t.value = s[t.dataset.num]; await save(); toast('اتحفظ'); return; }
+    if (t.id === 'terms') { s.receiptTerms = t.value; await save(); toast('اتحفظت الشروط'); paint(); return; }
     if (t.dataset.tpl) { s.templates[t.dataset.tpl] = t.value; await save(); toast('اتحفظت الرسالة'); paint(); return; }
     if (t.dataset.tn) {
       const old = s.types[t.dataset.tn].name, v = t.value.trim();
@@ -72,8 +178,15 @@ export async function render(el) {
   });
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.tab) { tab = b.dataset.tab; history.replaceState(null, '', '#/settings?t=' + tab); paint(true); b.scrollIntoView({ block: 'nearest', inline: 'center' }); return; }
+    if (b.dataset.pref) { const k = b.dataset.pref; const go = () => P.set({ [k]: k === 'fs' ? Number(b.dataset.v) : b.dataset.v }); if (k === 'fs') go(); else themeWave(e, go); b.parentElement.querySelectorAll('[data-pref]').forEach((x) => x.setAttribute('aria-checked', x === b)); return; }
+    if (b.id === 'p-reset') { P.set(P.DEF); paint(); toast('رجع الشكل الأصلي'); return; }
+    if (b.id === 'd-bk') { if (await backupFlow(cloudInfo()?.shopName || web.brand.name)) paint(); return; }
+    if (b.id === 'd-rs') { restoreFlow(); return; }
+    if (b.id === 'd-forget') { remember(false); paint(); toast('الإيميل اتنسى'); return; }
     if (b.id === 't-add') { const used2 = new Set(s.types.map((t) => t.prefix)); s.types.push({ name: 'نوع جديد', prefix: [...'KHAMNPRTVXYZ'].find((c) => !used2.has(c)) || 'X' }); await save(); paint(); }
     if (b.dataset.tdel) { const t = s.types[b.dataset.tdel]; const n = used.filter((d) => d.type === t.name).length; if (n) { toast(`في ${n} فستان من النوع ده، غيّري نوعهم الأول`, 'bad'); return; } if (await confirmBox(`تمسحي نوع ${t.name}؟`, 'هيختفي من البرنامج ومن فلاتر الموقع.', { ok: 'امسحي' })) { s.types.splice(b.dataset.tdel, 1); await save(); paint(); } }
+    if (b.id === 'terms-reset') { s.receiptTerms = DEFAULT_TERMS; await save(); paint(); toast('رجعت الشروط الأصلية'); return; }
     if (b.dataset.treset) { s.templates[b.dataset.treset] = DEFAULT_TEMPLATES[b.dataset.treset]; await save(); paint(); toast('رجعت الرسالة الأصلية'); }
     if (b.dataset.mdel) { if (s.methods.length < 2) { toast('لازم تفضل طريقة دفع واحدة على الأقل', 'bad'); return; } s.methods.splice(b.dataset.mdel, 1); await save(); paint(); }
     if (b.id === 'm-add') { const v = $('#m-new', el).value.trim(); if (v && !s.methods.includes(v)) { s.methods.push(v); await save(); paint(); toast(`اتضافت ${v}`); } }

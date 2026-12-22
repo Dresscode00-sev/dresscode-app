@@ -18,7 +18,7 @@ function setup(el, navigate) {
   const ready = enabled() && isOwner();
   el.innerHTML = `
   <div class="head"><div><h1>السحابة</h1><p>الموبايل والكمبيوتر والتابلت كلهم على نفس البيانات، وإنتي تتابعي المحل من أي مكان.</p></div></div>
-  <div class="form">
+  <div class="stack">
     <section class="card st sx-hero cl-hero">
       <span class="sx-hero__ic">${icon('cloud')}</span>
       <h2>البيانات دلوقتي على الجهاز ده بس</h2>
@@ -28,21 +28,6 @@ function setup(el, navigate) {
         <li style="--i:2">${icon('shield')}<span><b>الصلاحيات على السيرفر نفسه</b><small>اللي ملهاش صلاحية متقدرش تعدّل حتى لو حاولت من برة البرنامج</small></span></li>
         <li style="--i:3">${icon('eyeOff')}<span><b>صور البطايق بتترفع متشفرة</b><small>ولا حتى Supabase نفسه يقدر يفتحها</small></span></li>
       </ul>
-    </section>
-
-    <section class="card st stack" style="gap:14px">
-      <h2 class="sec" style="margin:0">${icon('key')}بيانات المشروع على Supabase</h2>
-      <p class="hint" style="margin:0">مشروع المحل متحط جاهز. غيّريه بس لو عملتي مشروع تاني.</p>
-      <details class="cl-how"><summary>ألاقيهم فين؟</summary>
-        <ol>
-          <li>افتحي مشروعك على <b>supabase.com</b></li>
-          <li>من فوق دوسي <b>Connect</b> (أو Project Settings ← API Keys)</li>
-          <li>انسخي <b>Project URL</b> و <b>anon / publishable key</b></li>
-        </ol>
-        <p class="hint">المفتاح ده عام ومعمول عشان يتحط في البرامج. <b>متحطيش</b> الـ service_role / secret key هنا أبداً.</p>
-      </details>
-      <div class="f"><label for="cu">Project URL</label><input class="in ltr" id="cu" value="${PROJECT.url}" placeholder="https://xxxx.supabase.co" autocomplete="off" spellcheck="false"></div>
-      <div class="f"><label for="ck">anon / publishable key</label><input class="in ltr" id="ck" value="${PROJECT.key}" placeholder="eyJ… أو sb_publishable_…" autocomplete="off" spellcheck="false"></div>
     </section>
 
     <div class="cl-two">
@@ -73,6 +58,21 @@ function setup(el, navigate) {
         <button class="btn btn--dark btn--lg" id="ln">${icon('devices')}اربطي الجهاز ده</button>
       </section>
     </div>
+    <details class="card st fold cl-adv">
+      <summary>إعدادات متقدمة <small>مش محتاجاها غالباً</small></summary>
+      <div class="stack" style="gap:14px">
+      <p class="hint" style="margin:0">مشروع المحل متحط جاهز. غيّريه بس لو عملتي مشروع تاني.</p>
+      <details class="cl-how"><summary>ألاقيهم فين؟</summary>
+        <ol>
+          <li>افتحي مشروعك على <b>supabase.com</b></li>
+          <li>من فوق دوسي <b>Connect</b> (أو Project Settings ← API Keys)</li>
+          <li>انسخي <b>Project URL</b> و <b>anon / publishable key</b></li>
+        </ol>
+        <p class="hint">المفتاح ده عام ومعمول عشان يتحط في البرامج. <b>متحطيش</b> الـ service_role / secret key هنا أبداً.</p>
+      </details>
+      <div class="f"><label for="cu">Project URL</label><input class="in ltr" id="cu" value="${PROJECT.url}" placeholder="https://xxxx.supabase.co" autocomplete="off" spellcheck="false"></div>
+      <div class="f"><label for="ck">anon / publishable key</label><input class="in ltr" id="ck" value="${PROJECT.key}" placeholder="eyJ… أو sb_publishable_…" autocomplete="off" spellcheck="false"></div>
+    </div></details>
   </div>`;
   stagger(el);
 
@@ -109,7 +109,7 @@ function setup(el, navigate) {
     out.textContent = '';
     const email = $('#le', el).value.trim(), pw = $('#lp', el).value;
     if (!email || !pw) { out.textContent = 'اكتبي الإيميل والباسورد'; return; }
-    if (!(await confirmBox('تربطي الجهاز ده بالمحل؟', 'كل اللي على الجهاز ده دلوقتي هيتمسح، وهيتبدل ببيانات المحل من السحابة.', 'اربطي'))) return;
+    if (!(await confirmBox('تربطي الجهاز ده بالمحل؟', 'كل اللي على الجهاز ده دلوقتي هيتمسح، وهيتبدل ببيانات المحل من السحابة.', { ok: 'اربطي' }))) return;
     busy(b, 'بتأكد من المشروع…');
     const p = await project(out);
     if (!p) return idle(b);
@@ -139,7 +139,7 @@ function status(el, navigate) {
   el.innerHTML = `
   <div class="head"><div><h1>السحابة</h1><p>${esc(info.shopName || 'المحل')} · متربط بـ Supabase</p></div>
     <div class="head__acts"><button class="btn btn--gold" id="now">${icon('refresh')}زامني دلوقتي</button></div></div>
-  <div class="form">
+  <div class="flow">
     <section class="card st cl-state" id="state"></section>
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('users')}حسابات السيرفر</h2>
@@ -148,13 +148,11 @@ function status(el, navigate) {
     </section>
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('devices')}جهاز جديد؟</h2>
-      <p style="margin:0">افتحي البرنامج على الجهاز الجديد، وادخلي على <b>السحابة</b> ← <b>جهاز جديد</b>، واكتبي بيانات المشروع وإيميلك (${esc(info.email || '')}) والباسورد. بعد كده كل الموظفين يدخلوا عليه بأرقامهم.</p>
-      <p class="hint" style="margin:0">Project URL: <span class="ltr">${esc(info.url)}</span></p>
+      <ol class="steps"><li><span>افتحي البرنامج على الجهاز الجديد.</span></li><li><span>في أول شاشة اكتبي <b class="ltr">${esc(info.email || 'إيميل المحل')}</b> والباسورد.</span></li><li><span>كل واحدة تدخل برقمها السري.</span></li></ol>
     </section>
-    <section class="card st stack" style="gap:10px">
-      <h2 class="sec" style="margin:0">${icon('image')}المساحة</h2>
-      <p style="margin:0">الخطة المجانية فيها 1 جيجا للصور (حوالي 400 صورة فستان) و500 ميجا للبيانات. الأصل الكامل لكل صورة بيفضل على الجهاز اللي اتصورت منه، والأجهزة التانية بتاخد أكبر نسخة (بنفس جودة الزوم على الموقع).</p>
-    </section>
+    <details class="card st fold"><summary>المساحة وبيانات المشروع</summary>
+      <p style="margin:0">الخطة المجانية فيها 1 جيجا للصور (حوالي 400 صورة فستان) و500 ميجا للبيانات. الأصل الكامل لكل صورة بيفضل على الجهاز اللي اتصورت منه.</p>
+      <p class="hint" style="margin:8px 0 0">Project URL: <span class="ltr">${esc(info.url)}</span></p></details>
     ${isOwner() ? `<section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('alert')}فصل الجهاز ده</h2>
       <p class="hint" style="margin:0">الجهاز بيبطّل يزامن، والبيانات اللي عليه بتفضل. الأجهزة التانية مبتتأثرش.</p>
@@ -164,7 +162,7 @@ function status(el, navigate) {
   stagger(el);
   $('#now', el).onclick = () => { syncNow(); toast('بزامن…'); };
   $('#un', el)?.addEventListener('click', async () => {
-    if (!(await confirmBox('تفصلي الجهاز ده عن السحابة؟', 'التعديلات اللي هتتعمل عليه بعد كده مش هتوصل للأجهزة التانية.', 'افصلي'))) return;
+    if (!(await confirmBox('تفصلي الجهاز ده عن السحابة؟', 'التعديلات اللي هتتعمل عليه بعد كده مش هتوصل للأجهزة التانية.', { ok: 'افصلي' }))) return;
     await unlink();
     toast('الجهاز اتفصل عن السحابة');
     render(el, [], { navigate });

@@ -1,9 +1,13 @@
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
-import { STATUSES, settings, saveSettings, nextCode, saveDress, deleteDress, dresses, sortSizes } from '../store.js';
+import { STATUSES, settings, saveSettings, nextCode, saveDress, dresses, sortSizes } from '../store.js';
 import { db, uid } from '../db.js';
 import { processPhoto, photosOf, thumb, checkQuality, GUIDE, kb } from '../images.js';
 import { openOriginal } from '../viewer.js';
 import { can } from '../auth.js';
+import { removeDress } from '../remove.js';
+import { shake, celebrate } from '../motion.js';
+import { loadCtx, dressThumb } from '../bookui.js';
+import { statusOf, trashed, money } from '../store.js';
 
 export let title = 'فستان';
 
@@ -13,6 +17,7 @@ export async function render(el, params, { navigate }) {
   const isNew = params[1] === 'new';
   const s = await settings();
   let d = isNew ? null : await db.get('dresses', params[1]);
+  if (d && trashed().has(d.id)) d = null;
   if (!isNew && !d) { el.innerHTML = `<div class="empty">${icon('dress')}<p>الفستان ده مش موجود.</p><a class="btn btn--dark" href="#/dresses">ارجعي للفساتين</a></div>`; return; }
   if (isNew) {
     const type = s.types[0]?.name || '';
@@ -20,6 +25,7 @@ export async function render(el, params, { navigate }) {
       rentPrice: null, salePrice: null, deposit: null, cost: null, description: '', photos: [] };
   }
   title = isNew ? 'فستان جديد' : d.code;
+  const ctx0 = isNew ? null : await loadCtx();
   // من غير صلاحية التعديل: بتتفرج بس (ولو معاها صلاحية الحالة تقدر تغيّرها وتحفظ)
   const canEdit = can('dress.edit'), canStatus = canEdit || can('dress.status');
   const draft = structuredClone(d);
@@ -29,8 +35,13 @@ export async function render(el, params, { navigate }) {
 
   el.innerHTML = `
   <a class="crumb" href="#/dresses">${icon('back')}الفساتين</a>
-  <div class="head"><div><h1>${isNew ? 'فستان جديد' : `فستان <span style="font-family:var(--f-l);direction:ltr;display:inline-block">${esc(d.code)}</span>`}</h1>
-    <p>${isNew ? 'املي البيانات وحطي الصور، وبعدين احفظي.' : `آخر تعديل ${new Date(d.updatedAt).toLocaleString('ar-EG-u-nu-latn')}`}</p></div></div>
+  ${isNew ? '<div class="head"><div><h1>فستان جديد</h1><p>املي البيانات وحطي الصور، وبعدين احفظي.</p></div></div>'
+    : `<section class="dhero st"><span class="dhero__img" style="view-transition-name:dress">${dressThumb(d, ctx0)}</span>
+      <div class="dhero__b"><span class="pill t-${statusOf(d.status).tone}">${statusOf(d.status).label}</span><h1 class="code">${esc(d.code)}</h1>
+        <p>${esc([d.name, d.type, d.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : '', d.color].filter(Boolean).join(' · '))}</p>
+        ${d.rentPrice ? `<b class="dhero__p">${money(d.rentPrice, s.currency)}</b>` : ''}</div>
+      <div class="dhero__a">${can('booking.create') && d.status !== 'sold' ? `<a class="btn btn--gold" href="#/booking/new?dress=${d.id}">${icon('calendar')}احجزي الفستان</a>` : ''}
+        ${can('dress.delete') ? `<button type="button" class="btn btn--line-bad" id="del">${icon('trash')}امسحي الفستان</button>` : ''}</div></section>`}
 
   <div class="form">
     <div class="stack">
@@ -70,8 +81,8 @@ export async function render(el, params, { navigate }) {
 
       ${isNew ? '' : `<section class="card st" id="dbk">
         <h2 class="sec">${icon('calendar')}الحجوزات</h2>
+        <div class="earn" id="dbk-e" hidden></div>
         <div class="rows" id="dbk-l"><p class="hint">بحمّل…</p></div>
-        <a class="btn btn--dark" style="margin-top:12px;width:100%" href="#/booking/new?dress=${d.id}">${icon('plus')}احجزي الفستان ده</a>
       </section>`}
 
       <section class="card st">
@@ -90,9 +101,9 @@ export async function render(el, params, { navigate }) {
         <label class="toggle"><span><b>متاح للبيع كمان</b><small>بيظهر عليه "إيجار أو بيع"</small></span><span class="sw"><input type="checkbox" id="forSale"${draft.forSale ? ' checked' : ''}><i></i></span></label>
       </section>
 
-      <section class="guide st">
+      <details class="guide st"${isNew ? ' open' : ''}>
+        <summary>${icon('camera')}إزاي تصوّري الفستان صح</summary>
         <div class="guide__frame"><svg viewBox="0 0 46 70" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 6l-2 8 4 6-10 44h26L26 20l4-6-2-8M18 6q5 3 10 0"/></svg></div>
-        <h3>${icon('camera')}إزاي تصوّري الفستان صح</h3>
         <ul>
           <li>امسكي الموبايل <b>واقف</b> (طولي)، والفستان كله جوه الصورة من فوق لتحت.</li>
           <li>صوّري بالكاميرا العادية <b>من غير زوم</b>، وقرّبي إنتي بدل الزوم.</li>
@@ -101,27 +112,24 @@ export async function render(el, params, { navigate }) {
           <li>صورة من قدام، ومن ورا، وقريب على التطريز والذيل.</li>
         </ul>
         <p class="hint" style="color:#A9A094;margin:10px 0 0">البرنامج بيحتفظ بالصورة الأصلية زي ما هي، وبيعمل نسخ الموقع لوحده (600 و1200 و2400 بكسل، وواحدة بحجم الأصل للزوم). الأحسن تبقى الصورة ${GUIDE.minLong} بكسل أو أكتر، وأي موبايل حديث بيصوّر أكبر من كده.</p>
-      </section>
+      </details>
     </div>
   </div>
 
   <div class="savebar">
     <span class="savebar__msg" id="msg">${isNew ? 'فستان جديد لسه متحفظش' : 'مفيش تعديلات'}</span>
-    ${isNew ? '' : `<button class="btn btn--ghost btn--sm" id="del" style="color:var(--bad)">${icon('trash')}امسحي</button>`}
     <button class="btn btn--gold" id="save">${icon('check')}احفظي</button>
   </div>`;
   stagger(el);
   if (!can('dress.cost')) $('#cost', el).closest('.f').hidden = true;
-  if (!can('dress.delete')) $('#del', el)?.remove();
-  if (!can('booking.create')) $('#dbk .btn', el)?.remove();
   if (!canEdit) {
     el.classList.add('is-readonly');
     $('#drop', el).hidden = true;
-    $('.head', el).insertAdjacentHTML('afterend', `<div class="callout st" style="margin-bottom:16px"><span>${icon('eye')}</span><div><b>بتتفرجي بس.</b> ${canStatus ? 'تقدري تغيّري حالة الفستان وتحفظي.' : 'تعديل الفستان محتاج صلاحية من صاحبة المحل.'}</div></div>`);
+    $('.head, .dhero', el).insertAdjacentHTML('afterend', `<div class="callout st" style="margin-bottom:16px"><span>${icon('eye')}</span><div><b>بتتفرجي بس.</b> ${canStatus ? 'تقدري تغيّري حالة الفستان وتحفظي.' : 'تعديل الفستان محتاج صلاحية من صاحبة المحل.'}</div></div>`);
     if (!canStatus) $('#save', el).remove();
   }
 
-  const setDirty = () => { dirty = true; $('#msg', el).innerHTML = '<span class="dirty-dot"></span>في تعديلات لسه متحفظتش'; };
+  const setDirty = () => { dirty = true; $('#save', el)?.classList.add('is-ready'); $('#msg', el).innerHTML = '<span class="dirty-dot"></span>في تعديلات لسه متحفظتش'; };
 
   // ---------- المقاسات ----------
   function sizes() {
@@ -182,7 +190,17 @@ export async function render(el, params, { navigate }) {
   // ---------- حجوزات الفستان ----------
   if (!isNew) {
     (async () => {
-      const [{ rowHTML, loadCtx }, { isActive }] = await Promise.all([import('../bookui.js'), import('../bookings.js')]);
+      const [{ rowHTML, loadCtx }, { isActive, dressEarnings }, { settings: st, money: mn }] = await Promise.all([import('../bookui.js'), import('../bookings.js'), import('../store.js')]);
+      // الفستان ده كسب كام (لصاحبة صلاحية الفلوس)، والربح بعد تمن الشرا (لصاحبة صلاحية تمن الشرا)
+      if (can('money.view')) {
+        const e = (await dressEarnings()).get(d.id), cur = (await st()).currency, eb = $('#dbk-e', el);
+        if (e && eb) {
+          const cost = Number(d.cost) || 0, showCost = can('dress.cost') && cost > 0, net = e.income - cost;
+          eb.hidden = false;
+          eb.innerHTML = `<div><span>اتأجر</span><b>${e.rentals} مرة</b></div><div><span>دخّل</span><b>${mn(e.income, cur)}</b></div>${showCost ? `<div class="${net >= 0 ? 'is-ok' : 'is-bad'}"><span>${net >= 0 ? 'ربح بعد تمن الشرا' : 'لسه فاضل يجيب تمنه'}</span><b>${mn(Math.abs(net), cur)}</b></div>
+          <i class="earn__bar" style="--p:${Math.min(100, Math.round((e.income / cost) * 100))}%" title="جاب ${Math.round((e.income / cost) * 100)}% من تمنه"></i>` : ''}`;
+        }
+      }
       const ctx = await loadCtx();
       const mine = (await db.byIndex('bookings', 'dressId', d.id));
       const act = mine.filter(isActive).sort((a, b) => (a.pickup < b.pickup ? -1 : 1));
@@ -304,9 +322,7 @@ export async function render(el, params, { navigate }) {
     navigate(isNew ? `dress/${draft.id}` : 'dresses');
   });
   $('#del', el)?.addEventListener('click', async () => {
-    if (!await confirmBox(`تمسحي فستان ${d.code}؟`, 'الفستان وصوره هيتمسحوا من البرنامج، وهيختفي من الموقع بعد النشر الجاي. مينفعش ترجّعيه.', { ok: 'امسحيه' })) return;
-    try { await deleteDress(d); } catch (x) { toast(x.message, 'bad', 4000); return; }
-    saved = true; toast(`اتمسح فستان ${d.code}`); navigate('dresses');
+    if (await removeDress(d)) { saved = true; dirty = false; navigate('dresses'); }
   });
 
   const warn = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };

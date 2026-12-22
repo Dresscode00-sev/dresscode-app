@@ -4,7 +4,8 @@ import { db } from './db.js';
 import { thumb } from './images.js';
 import { dressSVG } from './art.js';
 import { BSTATUS, isLate, pickupMissed, paymentsOf, summary, fillTemplate, waLink } from './bookings.js';
-import { short, rel } from './dates.js';
+import { short, rel, today } from './dates.js';
+import { can } from './auth.js';
 import { validPhone, normalizePhone } from './store.js';
 
 // كل اللي الشاشة محتاجاه مرة واحدة: الفساتين والعملاء وصور الغلاف
@@ -33,19 +34,25 @@ export function statusPill(b) {
 // صف حجز: بيفتح الحجز، وجنبه زرار واتساب برسالة مناسبة للموقف
 export function rowHTML(b, ctx, { note = '', wa = '' } = {}) {
   const d = ctx.dresses.get(b.dressId), c = ctx.customers.get(b.customerId);
+  // الخطوة الجاية من الصف على طول، لما ميعادها يبقى النهارده أو فات
+  const act = !can('booking.handover') ? null
+    : b.status === 'reserved' && b.pickup <= today() ? ['deliver', 'upload', 'سلّمي']
+    : b.status === 'out' && b.kind !== 'sale' && b.ret <= today() ? ['receive', 'download', 'استلمي'] : null;
   const dates = b.kind === 'sale' ? `بيع · استلام ${short(b.pickup)}` : `${short(b.pickup)} ← ${short(b.ret)}`;
   return `<article class="brow st${isLate(b) ? ' is-late' : ''}">
     <div class="brow__img">${dressThumb(d, ctx)}</div>
     <div class="brow__b">
       <a class="brow__a" href="#/booking/${b.id}"><b class="code">${esc(b.dressCode)}</b> <span>${esc(c?.name || 'من غير اسم')}</span></a>
-      <div class="brow__m">${icon('calendar')}${dates}${b.event ? ` · المناسبة ${short(b.event)}` : ''}</div>
-      ${note ? `<div class="brow__n">${note}</div>` : ''}
+      <div class="brow__m">${icon('calendar')}<span>${dates}${b.event ? ` · المناسبة ${short(b.event)}` : ''}</span></div>
     </div>
     <div class="brow__e">
       ${statusPill(b)}
       <span class="brow__no">#${b.no}</span>
-      ${wa && c?.phone ? `<button class="btn btn--wa btn--sm btn--icon" data-wa="${wa}" data-b="${b.id}" aria-label="ابعتي واتساب" title="ابعتي واتساب">${icon('wa')}</button>` : ''}
     </div>
+    ${note || act || (wa && c?.phone) ? `<div class="brow__f"><div class="brow__n">${note}</div>
+      ${wa && c?.phone ? `<button class="btn btn--wa btn--sm btn--icon" data-wa="${wa}" data-b="${b.id}" aria-label="ابعتي واتساب" title="ابعتي واتساب">${icon('wa')}</button>` : ''}
+      ${act ? `<a class="btn btn--dark btn--sm" href="#/booking/${b.id}?do=${act[0]}">${icon(act[1])}${act[2]}</a>` : ''}
+    </div>` : ''}
   </article>`;
 }
 

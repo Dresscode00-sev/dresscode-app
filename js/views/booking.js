@@ -4,11 +4,14 @@ import { db, uid } from '../db.js';
 import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
 import {
   BSTATUS, PAY, isActive, isLate, pickupMissed, blockEnd, summary, paymentsOf, addPayment, saveBooking,
-  findOrCreateCustomer, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress,
+  findOrCreateCustomer, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress, conflicts,
 } from '../bookings.js';
+import { printReceipt } from '../receipt.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
 import { can } from '../auth.js';
+import { trashed } from '../store.js';
+import { shake, celebrate } from '../motion.js';
 
 export let title = 'حجز';
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : null; };
@@ -55,9 +58,11 @@ async function form(el, b, q, navigate) {
   <a class="crumb" href="${isNew ? '#/bookings' : '#/booking/' + b.id}">${icon('back')}${isNew ? 'الحجوزات' : 'الحجز'}</a>
   <div class="head"><div><h1>${isNew ? 'حجز جديد' : `تعديل حجز <span class="num">#${b.no}</span>`}</h1><p>اختاري المواعيد الأول، والبرنامج هيوريكي الفساتين الفاضية فيها.</p></div></div>
 
+  <nav class="rail" id="rail" aria-label="خطوات الحجز">${[['dates', 'المواعيد'], ['dress', 'الفستان'], ['cust', 'العميلة'], ['money', 'الفلوس']].map(([k, l], i) => `<button type="button" data-step="${k}"><i>${i + 1}</i><span>${l}</span></button>`).join('')}</nav>
+
   <div class="form">
     <div class="stack">
-      <section class="card st">
+      <section class="card st" id="s-dates">
         <h2 class="sec">${icon('calendar')}المواعيد</h2>
         <div class="seg" id="kind" style="margin-bottom:14px"><button type="button" data-k="rent">إيجار</button><button type="button" data-k="sale">بيع</button></div>
         <div class="fgrid">
@@ -69,7 +74,7 @@ async function form(el, b, q, navigate) {
         <div class="range-msg" id="range-msg"></div>
       </section>
 
-      <section class="card st">
+      <section class="card st" id="s-dress">
         <h2 class="sec">${icon('dress')}الفستان <small id="d-count"></small></h2>
         <div id="sel"></div>
         <label class="search" style="margin:12px 0">${icon('search')}<input id="dq" type="search" placeholder="دوّري بالكود أو الاسم أو اللون أو المقاس" aria-label="دوّري على فستان"></label>
@@ -78,7 +83,7 @@ async function form(el, b, q, navigate) {
     </div>
 
     <div class="stack">
-      <section class="card st">
+      <section class="card st" id="s-cust">
         <h2 class="sec">${icon('users')}العميلة</h2>
         <div class="fgrid">
           <div class="f f--full"><label for="phone">رقم الموبايل <span class="hint" id="ph-ok"></span></label><input class="in in--ltr" id="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="01xxxxxxxxx" value="${esc(f.phone)}"></div>
@@ -87,7 +92,7 @@ async function form(el, b, q, navigate) {
         <div class="sugg" id="sugg"></div>
       </section>
 
-      <section class="card st">
+      <section class="card st" id="s-money">
         <h2 class="sec">${icon('cash')}الفلوس</h2>
         <div class="fgrid">
           <div class="f"><label for="price" id="price-l">سعر الإيجار</label><div class="money"><input class="in" id="price" inputmode="numeric" value="${f.price ?? ''}"><em>${s.currency}</em></div></div>
@@ -99,13 +104,13 @@ async function form(el, b, q, navigate) {
         <div class="msum" id="msum"></div>
       </section>
 
-      <section class="card st">
-        <h2 class="sec">ملاحظات</h2>
+      <details class="card st fold"${f.alter || f.notes ? ' open' : ''}>
+        <summary class="sec">ملاحظات وتعديلات <small>اختياري</small></summary>
         <div class="fgrid">
           <div class="f f--full"><label for="alter">تعديلات مطلوبة على الفستان <span class="hint">اختياري</span></label><input class="in" id="alter" placeholder="مثلاً: تضييق الوسط 2 سم، تقصير" value="${esc(f.alter || '')}"></div>
           <div class="f f--full"><label for="notes">ملاحظات تانية</label><textarea class="in" id="notes" placeholder="أي حاجة عايزة تفتكريها">${esc(f.notes || '')}</textarea></div>
         </div>
-      </section>
+      </details>
     </div>
   </div>
 
@@ -115,7 +120,7 @@ async function form(el, b, q, navigate) {
   </div>`;
   stagger(el);
 
-  const setDirty = () => { dirty = true; $('#msg', el).innerHTML = '<span class="dirty-dot"></span>في تعديلات لسه متحفظتش'; };
+  const setDirty = () => { dirty = true; };
   const end = () => (f.kind === 'sale' ? '9999-12-31' : addDays(f.ret || f.pickup, Number(f.cleanDays) || 0));
   const datesOk = () => validDate(f.pickup) && (f.kind === 'sale' || validDate(f.ret));
   const clash = (dressId) => datesOk() ? list.filter((x) => x.dressId === dressId && x.id !== b?.id && isActive(x) && overlaps(f.pickup, end(), x.pickup, blockEnd(x))) : [];
@@ -143,9 +148,10 @@ async function form(el, b, q, navigate) {
 
   // ---------- اختيار الفستان ----------
   let dq = '';
+  const gone = trashed();
   function paintDresses() {
     const t = dq.trim().toLowerCase();
-    const all = [...ctx.dresses.values()].filter((d) => d.status !== 'sold' || d.id === f.dressId).sort((a, b2) => a.code.localeCompare(b2.code));
+    const all = [...ctx.dresses.values()].filter((d) => (d.status !== 'sold' && !gone.has(d.id)) || d.id === f.dressId).sort((a, b2) => a.code.localeCompare(b2.code));
     const rows = all.filter((d) => !t || [d.code, d.name, d.color, ...(d.sizes || [])].some((v) => String(v || '').toLowerCase().includes(t)));
     const free = all.filter((d) => !clash(d.id).length && d.status !== 'damaged').length;
     $('#d-count', el).textContent = datesOk() ? `${free} فاضي في المواعيد دي` : '';
@@ -195,10 +201,43 @@ async function form(el, b, q, navigate) {
       ${f.kind === 'rent' && f.insurance ? `<div><span>+ تأمين بيترد</span><b>${money(f.insurance, s.currency)}</b></div>` : ''}` : '<p class="hint" style="margin:0">اكتبي السعر. لو كاتباه في صفحة الفستان بيتحط لوحده.</p>';
   }
 
+  // ---------- الخطوات: اللي خلص بيتعلّم، واللي ناقص مكتوب تحت جنب زرار الحفظ ----------
+  function missing() {
+    const p = normalizePhone(f.phone), out = [];
+    const add = (step, field, text) => out.push({ step, field, text });
+    if (!validDate(f.pickup)) add('dates', f.event ? 'pickup' : 'event', 'المواعيد');
+    else if (f.kind === 'rent' && !validDate(f.ret)) add('dates', 'ret', 'يوم الرجوع');
+    else if (f.kind === 'rent' && f.ret < f.pickup) add('dates', 'ret', 'الرجوع لازم يبقى بعد الاستلام');
+    if (!f.dressId) add('dress', 'dq', 'الفستان');
+    else if (clash(f.dressId).length) add('dress', 'dq', 'الفستان ده محجوز في المواعيد دي');
+    if (!validPhone(p)) add('cust', 'phone', f.phone ? 'رقم الموبايل مش مظبوط' : 'رقم الموبايل');
+    if (!f.name.trim()) add('cust', 'cname', 'اسم العميلة');
+    if (f.price == null) add('money', 'price', 'السعر');
+    else if (isNew && (f.paidNow || 0) > (f.price || 0)) add('money', 'paid', 'العربون أكبر من السعر');
+    return out;
+  }
+  function rail() {
+    const miss = missing(), left = new Set(miss.map((x) => x.step));
+    const now = miss[0]?.step;
+    $$('#rail button', el).forEach((x) => {
+      const k = x.dataset.step, done = !left.has(k);
+      if (done !== x.classList.contains('is-done')) x.querySelector('i').innerHTML = done ? icon('check') : { dates: 1, dress: 2, cust: 3, money: 4 }[k];
+      x.classList.toggle('is-done', done); x.classList.toggle('is-now', k === now);
+    });
+    const d = ctx.dresses.get(f.dressId), save = $('#save', el);
+    save.classList.toggle('is-ready', !miss.length && (dirty || isNew));
+    $('#msg', el).innerHTML = !isNew && !dirty ? 'مفيش تعديلات'
+      : miss.length ? `<span class="dirty-dot"></span>ناقص: ${miss.map((x) => x.text).join('، ')}`
+      : `<b class="code">${esc(d.code)}</b> · ${fmt(f.pickup, { day: 'numeric', month: 'short' })}${f.kind === 'rent' ? ` ← ${fmt(f.ret, { day: 'numeric', month: 'short' })}` : ''} · ${money(f.price, s.currency)}`;
+  }
+
   const paintAll = () => { paintKind(); paintRange(); paintDresses(); paintPhone(); paintMoney(); };
-  paintAll();
+  paintAll(); rail();
+  for (const ev of ['click', 'input', 'change']) el.addEventListener(ev, () => setTimeout(rail));
 
   el.addEventListener('click', async (e) => {
+    const stp = e.target.closest('[data-step]');
+    if (stp) { const n = $('#s-' + stp.dataset.step, el); n.scrollIntoView({ behavior: 'smooth', block: 'center' }); n.querySelector('input:not([hidden])')?.focus({ preventScroll: true }); return; }
     const k = e.target.closest('#kind button');
     if (k) { f.kind = k.dataset.k; touched.price = false; applyDressDefaults(); $('#price', el).value = f.price ?? ''; setDirty(); paintAll(); return; }
     const d = e.target.closest('.dopt');
@@ -252,17 +291,12 @@ async function form(el, b, q, navigate) {
 
   async function save() {
     if (saving) return;
-    const p = normalizePhone(f.phone);
-    const err = !f.dressId ? 'اختاري الفستان'
-      : !validDate(f.pickup) ? 'حددي يوم الاستلام'
-      : f.kind === 'rent' && !validDate(f.ret) ? 'حددي يوم الرجوع'
-      : f.kind === 'rent' && f.ret < f.pickup ? 'الرجوع لازم يبقى بعد الاستلام'
-      : clash(f.dressId).length ? 'الفستان ده محجوز في المواعيد دي'
-      : !f.name.trim() ? 'اكتبي اسم العميلة'
-      : !validPhone(p) ? 'رقم الموبايل مش مظبوط'
-      : f.price == null ? 'اكتبي السعر' : '';
-    if (err) { toast(err, 'bad'); return; }
-    if (isNew && (f.paidNow || 0) > (f.price || 0)) { toast('العربون أكبر من السعر', 'bad'); return; }
+    const miss = missing()[0];
+    if (miss) {
+      const n = $('#' + miss.field, el);
+      toast(`ناقص: ${miss.text}`, 'bad'); shake(n.closest('.f, .search') || n); n.focus({ preventScroll: true });
+      return;
+    }
     saving = true; $('#save', el).disabled = true;
     try {
       const c = await findOrCreateCustomer({ name: f.name.trim(), phone: f.phone });
@@ -282,6 +316,7 @@ async function form(el, b, q, navigate) {
       if (isNew && f.paidNow) await addPayment(saved, f.kind === 'sale' ? 'sale' : 'rent', f.paidNow, f.method, 'عربون');
       dirty = false;
       toast(isNew ? `اتسجل حجز #${saved.no}` : 'اتحفظ التعديل');
+      if (isNew) celebrate('اتسجل الحجز');
       navigate(`booking/${saved.id}${isNew ? '?new=1' : ''}`);
     } catch (x) {
       console.error(x); toast('حصلت مشكلة في الحفظ، جربي تاني', 'bad');
@@ -315,6 +350,7 @@ async function detail(el, b0, q, navigate) {
     const cur = s.currency, $m = (n) => money(n, cur);
     const late = isLate(b);
     const sale = b.kind === 'sale';
+    const clash = isActive(b) && b.dressId ? await conflicts(b.dressId, b.pickup, blockEnd(b), b.id) : [];
     const steps = sale
       ? [['اتحجز', b.createdAt], ['اتسلّم', b.outAt]]
       : [['اتحجز', b.createdAt], ['اتسلّم', b.outAt], ['رجع', b.returnedAt]];
@@ -322,9 +358,18 @@ async function detail(el, b0, q, navigate) {
 
     el.innerHTML = `
     <a class="crumb" href="#/bookings">${icon('back')}الحجوزات</a>
-    <div class="head">
-      <div><h1>حجز <span class="num">#${b.no}</span> ${statusPill(b)}</h1><p>${sale ? 'بيع' : 'إيجار'} · اتعمل ${new Date(b.createdAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</p></div>
-    </div>
+    <section class="dhero bhero st">
+      <a class="dhero__img" href="#/dress/${d?.id || ''}" aria-label="فستان ${esc(b.dressCode)}">${dressThumb(d, ctx)}</a>
+      <div class="dhero__b"><span class="bhero__no">حجز #${b.no} · ${sale ? 'بيع' : 'إيجار'} ${statusPill(b)}</span>
+        <h1>${c && can('customer.view') ? `<a href="#/customer/${c.id}">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</h1>
+        <p><a class="code" href="#/dress/${d?.id || ''}">${esc(b.dressCode)}</a>${esc([d?.name, d?.type, d?.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : '', d?.color].filter(Boolean).map((v) => ' · ' + v).join(''))}</p>
+        ${c?.phone ? `<p dir="ltr" class="bhero__ph">0${esc(c.phone.replace(/^20/, ''))}</p>` : ''}
+          <small class="hint">اتسجل ${new Date(b.createdAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</small></div>
+      <div class="dhero__a bhero__a">
+        ${c?.phone ? `<a class="btn btn--wa" href="${waLink(c.phone, '')}" target="_blank" rel="noopener">${icon('wa')}واتساب</a><a class="btn btn--ghost" href="tel:+${esc(c.phone)}">${icon('phone')}اتصلي</a>` : ''}
+        ${b.status !== 'cancelled' ? `<button class="btn btn--ghost" id="print">${icon('print')}${sale ? 'اطبعي الإيصال' : 'اطبعي العقد'}</button>` : ''}</div>
+    </section>
+    ${clash.length ? `<div class="callout callout--bad st" style="margin-bottom:16px" role="alert"><span>${icon('alert')}</span><div><b>الفستان ده محجوز في نفس الأيام لحجز تاني${clash.length > 1 ? ` (${clash.length})` : ''}: ${clash.map((x) => `<a href="#/booking/${x.id}">#${x.no}</a>`).join('، ')}</b><br>غالباً جهازين حجزوه وهما من غير نت. عدّلي واحد منهم وغيّري الفستان أو المعاد.</div></div>` : ''}
 
     ${fresh && b.status === 'reserved' ? `<div class="callout callout--dark st hello"><span>${icon('check')}</span><div><b>الحجز اتسجل والفستان اتقفل في المواعيد دي.</b><br>ابعتي للعميلة تأكيد بالتفاصيل على الواتساب.</div><button class="btn btn--wa btn--sm" data-msg="confirm">${icon('wa')}ابعتي التأكيد</button></div>` : ''}
     ${b.status === 'cancelled' ? `<div class="callout st" style="margin-bottom:16px"><span>${icon('info')}</span><div><b>الحجز ده اتلغى</b>${b.cancelReason ? ` · ${esc(b.cancelReason)}` : ''}${m.refunded ? `<br>اترد للعميلة ${$m(m.refunded)}.` : ''}</div></div>` : ''}
@@ -334,17 +379,7 @@ async function detail(el, b0, q, navigate) {
 
     <div class="form">
       <div class="stack">
-        <section class="card st bdress">
-          <a class="bdress__img" href="#/dress/${d?.id}">${dressThumb(d, ctx)}</a>
-          <div class="bdress__b">
-            <span class="hint">الفستان</span>
-            <a class="code bdress__code" href="#/dress/${d?.id}">${esc(b.dressCode)}</a>
-            <span>${esc(d?.name || '')}</span>
-            <small class="hint">${esc(d?.type || '')}${d?.sizes?.length ? ' · مقاس ' + d.sizes.join('، ') : ''}${d?.color ? ' · ' + esc(d.color) : ''}</small>
-            ${b.alter ? `<div class="alter">${icon('dress')}<span><b>تعديلات مطلوبة:</b> ${esc(b.alter)}</span></div>` : ''}
-          </div>
-        </section>
-
+        ${b.alter ? `<div class="callout st"><span>${icon('dress')}</span><div><b>تعديلات مطلوبة على الفستان</b><br>${esc(b.alter)}</div></div>` : ''}
         <section class="card st">
           <h2 class="sec">${icon('calendar')}المواعيد</h2>
           <div class="dl">
@@ -366,16 +401,6 @@ async function detail(el, b0, q, navigate) {
       </div>
 
       <div class="stack">
-        <section class="card st">
-          <h2 class="sec">${icon('users')}العميلة</h2>
-          <div class="who">
-            <span class="who__av">${esc((c?.name || '؟').trim().charAt(0))}</span>
-            <div><b>${c && can('customer.view') ? `<a href="#/customer/${c.id}" style="color:inherit">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</b><a class="in--ltr" href="tel:+${esc(c?.phone || '')}">0${esc((c?.phone || '').replace(/^20/, ''))}</a></div>
-            <a class="btn btn--ghost btn--sm btn--icon" href="tel:+${esc(c?.phone || '')}" aria-label="اتصلي">${icon('phone')}</a>
-            <a class="btn btn--wa btn--sm btn--icon" href="${waLink(c?.phone || '', '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
-          </div>
-        </section>
-
         <section class="card st">
           <h2 class="sec">${icon('cash')}الفلوس</h2>
           <div class="msum">
@@ -420,7 +445,7 @@ async function detail(el, b0, q, navigate) {
     const text = await fillTemplate(key, b, cur.c, cur.d, cur.m);
     await modal(`<h3 class="modal__t">${icon('wa')} ${TEMPLATE_LABELS[key]}</h3>
       <p class="modal__p">لـ ${esc(cur.c.name)} · <span class="in--ltr">0${esc(cur.c.phone.replace(/^20/, ''))}</span></p>
-      <textarea class="in wa-text" id="wa-t" rows="9">${esc(text)}</textarea>
+      <textarea class="in wa-text wa-box" id="wa-t" rows="9">${esc(text)}</textarea>
       <div class="modal__acts" style="margin-top:14px"><a class="btn btn--wa" id="wa-go" target="_blank" rel="noopener">${icon('wa')}افتحي الواتساب</a><button class="btn btn--ghost" data-no>اقفلي</button></div>`,
     (box, done) => {
       const go = $('#wa-go', box), t = $('#wa-t', box);
@@ -461,6 +486,7 @@ async function detail(el, b0, q, navigate) {
     });
     if (!r) return;
     await deliver(b, r);
+    celebrate('اتسلّم');
     toast(sale ? 'الفستان اتباع واتسلّم' : 'الفستان اتسلّم. هيظهر في "مع العملاء"');
     cur = await paint();
   }
@@ -519,6 +545,7 @@ async function detail(el, b0, q, navigate) {
     });
     if (!r) return;
     await receive(b, r);
+    celebrate('رجع');
     toast(r.deduction > cur.m.insHeld ? 'الفستان رجع، واتسجلت مديونية على العميلة'
       : r.result === 'damaged' ? `الفستان رجع وفيه تلف${r.deduction ? ` · اتخصم ${money(r.deduction)} من التأمين` : ''}`
       : r.deduction ? `الفستان رجع · اتخصم ${money(r.deduction)} من التأمين` : 'الفستان رجع بالسلامة', r.result === 'damaged' ? 'info' : 'ok', 3500);
@@ -591,5 +618,12 @@ async function detail(el, b0, q, navigate) {
     else if (t.id === 'pay') doPay();
     else if (t.id === 'pay-debt') doPay('damage');
     else if (t.id === 'cancel') doCancel();
+    else if (t.id === 'print') printReceipt(b).catch((err) => toast(err.message, 'bad'));
   });
+  // جاية من زرار "سلّمي" أو "استلمي" في القايمة: نفتح النافذة على طول
+  const go = q.get('do');
+  if (go) {
+    history.replaceState(null, '', `#/booking/${b.id}`);
+    if (can('booking.handover')) setTimeout(() => { if (!el.isConnected) return; if (go === 'deliver' && b.status === 'reserved') doDeliver(); if (go === 'receive' && b.status === 'out') doReceive(); }, 350);
+  }
 }

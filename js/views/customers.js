@@ -1,5 +1,6 @@
 // العملاء: البحث، التصنيفات، وحملات العروض على الواتساب.
-import { esc, icon, $, $$, toast, modal, stagger, countUp } from '../ui.js';
+import { esc, icon, $, $$, toast, modal, stagger, countUp, still } from '../ui.js';
+import { flip } from '../motion.js';
 import { onChange } from '../db.js';
 import { settings, money, normalizePhone, validPhone } from '../store.js';
 import { waLink } from '../bookings.js';
@@ -16,17 +17,18 @@ export async function render(el, _p, { navigate }) {
   const s = await settings();
   const SEG = segments(s.types);
   const state = { text: '', seg: q.get('s') || '', sort: 'recent' };
-  let stats, all;
+  let stats, all, camp = () => {};
 
   el.innerHTML = `
   <div class="head">
     <div><h1>العملاء</h1><p id="sub">&nbsp;</p></div>
     <div class="head__acts">
-      ${can('customer.export') ? `<button class="btn btn--ghost" id="csv">${icon('download')}نزّلي القايمة</button>` : ''}
+      ${can('customer.campaign') ? `<button class="btn btn--ghost" id="camp-all" aria-label="حملة واتساب">${icon('wa')}<span>حملة واتساب</span></button>` : ''}
+      ${can('customer.export') ? `<button class="btn btn--ghost" id="csv" aria-label="نزّلي القايمة">${icon('download')}<span>نزّلي القايمة</span></button>` : ''}
       ${can('customer.edit') ? `<button class="btn btn--gold" id="add">${icon('plus')}عميلة جديدة</button>` : ''}
     </div>
   </div>
-  <div class="kpis" id="kpis"></div>
+  <div class="kpis kpis--row" id="kpis"></div>
   <div class="tools">
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="دوّري بالاسم أو الرقم" aria-label="بحث"></label>
     <div class="seg" id="sort"><button data-s="recent" class="is-on">الأحدث</button><button data-s="spent">الأكتر تعامل</button><button data-s="name">الاسم</button></div>
@@ -49,18 +51,19 @@ export async function render(el, _p, { navigate }) {
   };
 
   function paintKpis() {
-    const owe = all.filter((x) => x.debt > 0);
-    const repeat = all.filter((x) => x.count >= 2).length;
-    $('#kpis', el).innerHTML = `
-      <div class="kpi st"><span>${icon('users')}كل العملاء</span><b data-n="${all.length}">0</b><small>${all.filter((x) => (x.c.createdAt || 0) > Date.now() - 30 * 864e5).length} جديدة الشهر ده</small></div>
-      <div class="kpi st"><span>${icon('calendar')}عندهم حجز</span><b data-n="${all.filter((x) => x.active).length}">0</b><small>حجز شغال دلوقتي</small></div>
-      <div class="kpi st"><span>${icon('star')}رجعوا تاني</span><b data-n="${repeat}">0</b><small>${all.length ? Math.round(repeat / all.length * 100) : 0}% من العملاء</small></div>
-      <div class="kpi kpi--dark st"><span>${icon('alert')}عليهم فلوس</span><b data-n="${owe.reduce((t, x) => t + x.debt, 0)}" data-money>0</b><small>${owe.length} عميلة عليها تعويض</small></div>`;
+    const by = (id) => all.filter(SEG.find((x) => x.id === id).test);
+    const owe = by('owe'), rep = by('repeat').length;
+    const card = (id, ic, l, n, sub, x = '') => `<button type="button" class="kpi st${state.seg === id ? ' is-on' : ''}" data-seg="${id}" aria-pressed="${state.seg === id}"><span>${icon(ic)}${l}</span><b data-n="${n}"${x}>0</b><small>${sub}</small></button>`;
+    $('#kpis', el).innerHTML = card('', 'users', 'كل العملاء', all.length, `${by('new').length} جديدة آخر شهر`)
+      + card('active', 'calendar', 'عندهم حجز', by('active').length, 'حجز شغال دلوقتي')
+      + card('repeat', 'star', 'رجعوا تاني', rep, `${all.length ? Math.round(rep / all.length * 100) : 0}% من العملاء`)
+      + card('owe', 'alert', 'عليهم فلوس', owe.reduce((t, x) => t + x.debt + (x.due || 0), 0), owe.length ? `${owe.length} عميلة` : 'مفيش', ' data-money');
     $$('#kpis [data-n]', el).forEach((b) => countUp(b, +b.dataset.n, b.hasAttribute('data-money') ? { fmt: (n) => money(Math.round(n), s.currency) } : undefined));
   }
 
   function paintSegs() {
-    $('#segs', el).innerHTML = SEG.map((x) => {
+    // الأربعة اللي فوق كروت، فمش بنكررهم هنا
+    $('#segs', el).innerHTML = SEG.filter((x) => !['', 'active', 'repeat', 'owe'].includes(x.id)).map((x) => {
       const n = all.filter(x.test).length;
       return (x.id && !n && x.id !== state.seg) ? '' : `<button type="button" class="chip${x.id === state.seg ? ' is-on' : ''}" data-seg="${esc(x.id)}">${esc(x.label)} <b>${n}</b></button>`;
     }).join('');
@@ -69,11 +72,12 @@ export async function render(el, _p, { navigate }) {
   function paintCamp(list) {
     const reach = list.filter((x) => !x.c.noOffers && validPhone(x.c.phone || ''));
     const seg = SEG.find((x) => x.id === state.seg) || SEG[0];
-    $('#camp', el).innerHTML = all.length && can('customer.campaign') ? `
+    camp = () => (reach.length ? campaign(reach, seg) : toast('مفيش حد في القايمة دي ينفع يتبعتله', 'bad'));
+    $('#camp', el).innerHTML = state.seg && list.length && can('customer.campaign') ? `
       <div class="camp__ic">${icon('wa')}</div>
       <div class="camp__b"><b>ابعتي عرض لـ "${esc(seg.label)}"</b><small>${reach.length} عميلة هيوصلهم${list.length > reach.length ? ` · ${list.length - reach.length} مش عايزين عروض أو رقمهم ناقص` : ''}</small></div>
       <button class="btn btn--wa" id="go-camp"${reach.length ? '' : ' disabled'}>${icon('wa')}ابدئي الحملة</button>` : '';
-    $('#go-camp', el)?.addEventListener('click', () => campaign(reach, seg));
+    $('#go-camp', el)?.addEventListener('click', () => camp());
   }
 
   function paintList() {
@@ -82,7 +86,7 @@ export async function render(el, _p, { navigate }) {
     paintCamp(list);
     $('#list', el).innerHTML = list.length ? list.map((x) => {
       const c = x.c;
-      return `<article class="crow st">
+      return `<article class="crow st" data-k="${c.id}">
         <a class="crow__a" href="#/customer/${c.id}" aria-label="${esc(c.name)}"></a>
         <span class="ava" style="--h:${hue(c.id)}">${esc(initials(c.name))}</span>
         <div class="crow__b">
@@ -90,8 +94,9 @@ export async function render(el, _p, { navigate }) {
           <small><span class="in--ltr">${esc(showPhone(c.phone))}</span>${x.count ? ` · ${x.count} حجز` : ' · لسه محجزتش'}${x.last ? ` · آخر مناسبة ${short(x.last)}` : ''}</small>
         </div>
         <div class="crow__e">
-          ${x.debt ? `<span class="pill t-bad">عليها ${money(x.debt, s.currency)}</span>` : x.active ? '<span class="pill t-gold">عندها حجز</span>' : ''}
+          ${x.debt || x.due ? `<span class="pill ${x.debt ? 't-bad' : 't-gold'}">عليها ${money(x.debt + (x.due || 0), s.currency)}</span>` : x.active ? '<span class="pill t-gold">عندها حجز</span>' : ''}
           ${x.spent ? `<span class="crow__m">${money(x.spent, s.currency)}</span>` : ''}
+          ${can('booking.create') ? `<a class="btn btn--ghost btn--sm btn--icon crow__bk" href="#/booking/new?customer=${c.id}" aria-label="حجز جديد لـ ${esc(c.name)}" title="حجز جديد">${icon('calendar')}</a>` : ''}
           ${c.phone ? `<a class="btn btn--wa btn--sm btn--icon" href="${waLink(c.phone, '')}" target="_blank" rel="noopener" aria-label="واتساب ${esc(c.name)}">${icon('wa')}</a>` : ''}
         </div>
       </article>`;
@@ -99,18 +104,21 @@ export async function render(el, _p, { navigate }) {
     stagger(el);
   }
 
+  const soft = () => flip($('#list', el), () => still(paintList));
   const paint = () => { paintKpis(); paintSegs(); paintList(); };
   await load(); paint();
 
-  $('#q', el).addEventListener('input', (e) => { state.text = e.target.value; paintList(); });
-  $('#segs', el).addEventListener('click', (e) => {
+  $('#q', el).addEventListener('input', (e) => { state.text = e.target.value; soft(); });
+  $('#camp-all', el)?.addEventListener('click', () => camp());
+  el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-seg]'); if (!b) return;
-    state.seg = b.dataset.seg; paintSegs(); paintList();
+    // دوسة تانية على نفس الفلتر بتشيله
+    state.seg = state.seg === b.dataset.seg ? '' : b.dataset.seg; still(() => { paintKpis(); paintSegs(); }); soft();
     history.replaceState(null, '', '#/customers' + (state.seg ? '?s=' + encodeURIComponent(state.seg) : ''));
   });
   $('#sort', el).addEventListener('click', (e) => {
     const b = e.target.closest('[data-s]'); if (!b) return;
-    state.sort = b.dataset.s; $$('#sort button', el).forEach((x) => x.classList.toggle('is-on', x === b)); paintList();
+    state.sort = b.dataset.s; $$('#sort button', el).forEach((x) => x.classList.toggle('is-on', x === b)); soft();
   });
   $('#csv', el)?.addEventListener('click', () => { const l = visible(); if (!l.length) { toast('مفيش حد في القايمة', 'bad'); return; } exportCSV(l); toast(`اتنزل ملف فيه ${l.length} عميلة`); });
 
@@ -143,7 +151,7 @@ export async function render(el, _p, { navigate }) {
       <div id="cs1" class="stack" style="gap:12px">
         <p class="modal__p" style="margin:0">اكتبي الرسالة مرة واحدة، و{الاسم} هيتحط مكانه اسم كل عميلة. {الموقع} بيبقى لينك الموقع.</p>
         <div class="chips">${CAMPAIGN_IDEAS.map((x, i) => `<button type="button" class="chip${i ? '' : ' is-on'}" data-idea="${i}">${esc(x.label)}</button>`).join('')}</div>
-        <textarea class="in" id="ct" rows="6">${esc(cmp.text)}</textarea>
+        <textarea class="in wa-box" id="ct" rows="6">${esc(cmp.text)}</textarea>
         <div class="bubble"><small>شكلها عند ${esc(reach[0].c.name)}:</small><p id="cprev"></p></div>
         ${past.length ? `<p class="hint" style="margin:0">آخر حملة: ${esc(past[0].segment)} · ${new Date(past[0].at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' })} · اتبعتت لـ ${past[0].sent.length}</p>` : ''}
         <div class="modal__acts"><button class="btn btn--wa" id="cgo">${icon('wa')}يلا نبعت لـ ${reach.length}</button><button class="btn btn--ghost" data-no>بعدين</button></div>
@@ -191,7 +199,7 @@ export async function render(el, _p, { navigate }) {
   }
 
   let t;
-  return onChange((name) => { if (['customers', 'bookings', 'payments'].includes(name)) { clearTimeout(t); t = setTimeout(async () => { await load(); paint(); }, 250); } });
+  return onChange((name) => { if (['customers', 'bookings', 'payments'].includes(name)) { clearTimeout(t); t = setTimeout(async () => { await load(); still(paint); }, 250); } });
 }
 
 // لون ثابت لكل عميلة على حسب رقمها

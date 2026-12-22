@@ -8,6 +8,7 @@
 // - تمن الشرا بيترفع لوحده (dcost)، والسيرفر مبيدّيهوش غير للي معاها صلاحيته.
 // - الأصل الكامل للصورة بيفضل على الجهاز اللي اتصورت منه (عشان مساحة السحابة)، والأجهزة التانية بتاخد أكبر نسخة.
 import { db, STORES, LOCAL_META, onChange } from './db.js';
+import { adminStore, hasAdmin } from './remember.js';
 import * as A from './auth.js';
 
 const STAFF_DOMAIN = 'staff.dresscode.app';
@@ -509,11 +510,20 @@ export async function linkDevice({ url, key, email, password }, onStep = () => {
 }
 
 // حساب الأدمن من شاشة الدخول: لو الإيميل مش بتاع محل، نشوف هو أدمن ولا لأ.
-// الجلسة بتتحفظ بنفس المفتاح اللي صفحة الأدمن بتقرا منه (sessionStorage 'dc.admin')، فبتفتح على طول من غير دخول تاني.
-// السيرفر نفسه (is_admin) هو اللي بيقرر، والجلسة بتتمسح لما الشباك يتقفل.
+// الجلسة بتتحفظ بنفس المفتاح اللي صفحة الأدمن بتقرا منه (remember.js)، فبتفتح على طول من غير دخول تاني.
+// السيرفر نفسه (is_admin) هو اللي بيقرر، والجلسة بتتمسح لما الشباك يتقفل، إلا لو "افتكرني" متعلّم.
+const adminClient = async () => (await lib()).createClient(PROJECT.url, PROJECT.key, { auth: { storage: adminStore, storageKey: 'dc.admin', persistSession: true, autoRefreshToken: false, detectSessionInUrl: false } });
+// "افتكرني": جلسة الأدمن لسه على الجهاز؟ بيرجع الإيميل، أو null
+export async function adminResume() {
+  if (!hasAdmin() || !navigator.onLine) return null;
+  const tmp = await adminClient();
+  const { data: { session } } = await tmp.auth.getSession();
+  if (!session) return null;
+  const { data: ok } = await tmp.rpc('is_admin');
+  return ok === true ? session.user.email : null;
+}
 export async function adminLogin(email, password) {
-  const L = await lib();
-  const tmp = L.createClient(PROJECT.url, PROJECT.key, { auth: { storage: sessionStorage, storageKey: 'dc.admin', persistSession: true, autoRefreshToken: false, detectSessionInUrl: false } });
+  const tmp = await adminClient();
   const { error } = await tmp.auth.signInWithPassword({ email: email.trim(), password });
   if (error) return false;
   const { data: ok } = await tmp.rpc('is_admin');
@@ -537,6 +547,16 @@ export async function checkOwnerLogin(email, password) {
 export async function nextBookingNo(atLeast) {
   if (!connected() || !acct || !navigator.onLine) return null;
   try { const { data, error } = await sb.rpc('next_booking_no', { at_least: atLeast }); return error ? null : Number(data); } catch { return null; }
+}
+
+// بعت أخطاء البرنامج للأدمن (من errors.js). لو مش مربوط أو مفيش نت بترجع false وتستنى
+export async function sendErrors(list) {
+  if (!connected() || !acct || !navigator.onLine || !sb) return false;
+  for (const e of list) {
+    const { error } = await sb.rpc('report_error', { version: e.v, route: e.r, message: e.m, stack: e.s, agent: e.a, n: e.n });
+    if (error) return false;
+  }
+  return true;
 }
 
 // فصل الجهاز ده عن السحابة (البيانات بتفضل عليه)

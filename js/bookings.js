@@ -42,6 +42,49 @@ export async function conflicts(dressId, pickup, end, exceptId) {
   return list.filter((b) => b.id !== exceptId && isActive(b) && overlaps(pickup, end, b.pickup, blockEnd(b)));
 }
 
+// حجزين شغالين على نفس الفستان في نفس الأيام (بيحصل لو جهازين حجزوا وهما من غير نت)
+export async function doubleBookings() {
+  const act = (await db.all('bookings')).filter(isActive);
+  const out = [];
+  for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
+    const a = act[i], b = act[j];
+    if (a.dressId && a.dressId === b.dressId && overlaps(a.pickup, blockEnd(a), b.pickup, blockEnd(b))) out.push([a, b]);
+  }
+  return out;
+}
+
+// كل فستان كسب كام: الإيجار والبيع وخصم التأمين والتعويض، ناقص اللي رجع للعميلة
+const EARN = { rent: 1, sale: 1, deduct: 1, damage: 1, refund: -1 };
+export async function dressEarnings() {
+  const books = await db.all('bookings'), pays = await db.all('payments');
+  const byBook = new Map();
+  for (const p of pays) if (EARN[p.kind]) byBook.set(p.bookingId, (byBook.get(p.bookingId) || 0) + EARN[p.kind] * (Number(p.amount) || 0));
+  const out = new Map();
+  for (const b of books) {
+    if (!b.dressId) continue;
+    const r = out.get(b.dressId) || { income: 0, rentals: 0, last: null };
+    r.income += byBook.get(b.id) || 0;
+    if (b.status !== 'cancelled') { r.rentals += 1; if (!r.last || b.pickup > r.last) r.last = b.pickup; }
+    out.set(b.dressId, r);
+  }
+  return out;
+}
+
+// الفلوس اللي لسه ليها عند العملاء (باقي الحجوزات الشغالة + تعويضات التلف اللي ماتدفعتش)
+export async function moneyOut() {
+  const books = await db.all('bookings'), pays = await db.all('payments');
+  const by = new Map();
+  for (const p of pays) { if (!by.has(p.bookingId)) by.set(p.bookingId, []); by.get(p.bookingId).push(p); }
+  let due = 0, debt = 0, n = 0;
+  for (const b of books) {
+    if (b.status === 'cancelled') continue;
+    const s = summary(b, by.get(b.id) || []);
+    if (isActive(b) && s.due) { due += s.due; n++; }
+    if (s.debt) { debt += s.debt; n++; }
+  }
+  return { due, debt, n };
+}
+
 // ملخص الفلوس لحجز واحد
 export function summary(b, pays) {
   const sum = (k) => pays.filter((p) => p.kind === k).reduce((t, p) => t + (Number(p.amount) || 0), 0);

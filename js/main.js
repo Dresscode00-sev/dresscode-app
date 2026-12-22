@@ -5,9 +5,14 @@ import { initAuth, enabled, user, signedIn, can, canAny, onAuth, lock, startIdle
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { showEntry, closeEntry } from './entry.js';
 import { initShell, opened } from './shell.js';
-import { initCloud, onCloud, syncNow } from './cloud.js';
+import { initCloud, onCloud, syncNow, connected, cloudInfo, sendErrors } from './cloud.js';
+import { initErrors, record } from './errors.js';
+import { who } from './views/me.js';
+import { initMotion, reveal } from './motion.js';
+import { initQuick } from './quick.js';
+import { finishTrash } from './remove.js';
 
-export const VERSION = '0.5.6';
+export const VERSION = '0.7.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -40,7 +45,7 @@ function meBtn(id) {
   b.setAttribute('aria-label', 'حسابي');
   if (id === 'me') document.querySelector('.side__foot')?.prepend(b);
   else document.querySelector('#top-title')?.after(b);
-  b.addEventListener('click', () => meMenu());
+  b.addEventListener('click', () => navigate('me'));
   return b;
 }
 
@@ -69,7 +74,8 @@ const NAV = [
   { id: 'site', label: 'الموقع', icon: 'globe', perm: 'site.edit' },
   { id: 'staff', label: 'الموظفين', icon: 'shield', perm: 'staff' },
   { id: 'cloud', label: 'السحابة', icon: 'cloud', perm: 'staff' },
-  { id: 'settings', label: 'الإعدادات', icon: 'gear', perm: 'settings' },
+  // الشكل بتاع الجهاز لأي حد، وباقي التبويبات بصلاحية الإعدادات (جوه الشاشة)
+  { id: 'settings', label: 'الإعدادات', icon: 'gear' },
 ];
 
 const ROUTES = [
@@ -78,7 +84,7 @@ const ROUTES = [
   [/^dress\/(new)$/, () => import('./views/dress.js'), 'dress.edit'],
   [/^dress\/([\w-]+)$/, () => import('./views/dress.js')],
   [/^site$/, () => import('./views/site.js'), 'site.edit'],
-  [/^settings$/, () => import('./views/settings.js'), 'settings'],
+  [/^settings$/, () => import('./views/settings.js')],
   [/^bookings$/, () => import('./views/bookings.js')],
   [/^booking\/(new)$/, () => import('./views/booking.js'), 'booking.create'],
   [/^booking\/([\w-]+)$/, () => import('./views/booking.js')],
@@ -87,6 +93,7 @@ const ROUTES = [
   [/^money$/, () => import('./views/money.js'), MONEY],
   [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
   [/^cloud$/, () => import('./views/cloud.js'), 'staff'],
+  [/^me$/, () => import('./views/me.js')],
 ];
 
 const okPerm = (p) => !p || (Array.isArray(p) ? canAny(p) : can(p));
@@ -122,35 +129,25 @@ function buildNav() {
   $('#side-nav').innerHTML = navHTML('navi');
   $('#tabbar').innerHTML = navHTML('tab');
   wireMore();
-  const u = user();
+  // زرار حسابي ظاهر للكل (حتى من غير رقم سري): فيه الإيميل والنسخة الاحتياطي والخروج
+  const u = who();
+  const sub2 = connected() ? (cloudInfo()?.email || 'متربط بالسحابة') : (u?.role === 'owner' ? 'صاحبة المحل' : 'موظفة');
   for (const id of ['#me', '#me-top']) {
     const b = meBtn(id.slice(1));
-    b.hidden = !enabled() || !u;
+    b.hidden = !u;
     if (u) b.innerHTML = id === '#me'
-      ? `${avatar(u, 'ava--sm')}<span><b>${esc(u.name)}</b><small>${u.role === 'owner' ? 'صاحبة المحل' : 'موظفة'} · دوسي عشان تقفلي</small></span>${icon('lock')}`
+      ? `${avatar(u, 'ava--sm')}<span><b>${esc(u.name)}</b><small class="ltr-ok">${esc(sub2)}</small></span>${icon('user')}`
       : avatar(u, 'ava--sm');
   }
 }
 
-// قايمة الحساب: قفل، تغيير الرقم السري
-function meMenu() {
-  const u = user(); if (!u) return;
-  modal(`<div class="memenu">
-      ${avatar(u, 'ava--lg')}
-      <h3 class="modal__t" style="margin:10px 0 0">${esc(u.name)}</h3>
-      <p class="modal__p" style="margin:2px 0 16px">${u.role === 'owner' ? 'صاحبة المحل · كل الصلاحيات' : `موظفة · ${u.perms.length} صلاحية`}</p>
-      <button class="btn btn--gold" data-a="lock">${icon('lock')}قفّلي البرنامج</button>
-      <button class="btn btn--ghost" data-a="pin">${icon('key')}غيّري رقمك السري</button>
-      ${u.role === 'owner' ? `<a class="btn btn--ghost" href="#/staff" data-a="staff">${icon('shield')}الموظفين والصلاحيات</a>` : ''}
-      <button class="btn btn--ghost btn--sm" data-a="x">اقفلي</button>
-    </div>`, (box, done) => {
-    box.addEventListener('click', (e) => {
-      const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
-      done();
-      if (a === 'lock') setTimeout(lock, 200);
-      if (a === 'pin') setTimeout(changePinModal, 220);
-    });
-  });
+const first0 = (p) => p.split('/')[0] || 'home';
+// الشاشة وقعت: بدل صفحة فاضية، رسالة واضحة وزرار يجرب تاني. الخطأ اتسجل في سجل الأخطاء
+function crashed(view, e) {
+  const net = /fetch|import|module/i.test(String(e?.message || ''));
+  view.innerHTML = `<div class="empty deny st">${icon('alert')}<h2>الشاشة دي مفتحتش</h2><p>${net ? 'غالباً النت فصل وإحنا بنحمّل نسخة جديدة. اتأكدي من النت وجربي تاني.' : 'حصلت مشكلة في البرنامج واتسجلت عشان تتصلح. بياناتك سليمة.'}</p>
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn btn--dark" data-reload>${icon('refresh')}جربي تاني</button><a class="btn btn--ghost" href="#/">${icon('home')}الرئيسية</a></div></div>`;
+  view.querySelector('[data-reload]').addEventListener('click', () => location.reload());
 }
 
 function deny(view, mod) {
@@ -158,7 +155,8 @@ function deny(view, mod) {
   return mod;
 }
 
-let cleanup = null, token = 0;
+let cleanup = null, token = 0, was = null;
+const DETAIL = /^(dress|booking|customer)\/|^staff\/./;
 async function route() {
   if (!signedIn()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
@@ -166,27 +164,40 @@ async function route() {
   const hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[0];
   const params = path.match(hit[0]) || [];
   const ok = okPerm(hit[2]);
-  const mod = ok ? await hit[1]() : { title: 'مش مسموح' };
+  let mod;
+  try { mod = ok ? await hit[1]() : { title: 'مش مسموح' }; } catch (e) { record(e, first0(path)); mod = { title: 'حصلت مشكلة', render: (v) => crashed(v, e) }; }
   if (my !== token) return;
 
   const first = path.split('/')[0];
   const top = { dress: 'dresses', booking: 'bookings', customer: 'customers' }[first] || first;
+  document.querySelectorAll('#me, #me-top').forEach((b) => b.classList.toggle('is-on', first === 'me'));
   document.querySelectorAll('.navi, .tab, .more__a').forEach((a) => a.classList.toggle('is-on', a.dataset.id === top));
   $('#more')?.classList.toggle('is-on', $('#more').dataset.more.split(' ').includes(top));
+  // اتجاه الحركة: داخلة على تفاصيل، راجعة لورا، أو شاشة جنب شاشة
+  const deep = DETAIL.test(path), dir = was === null ? '' : deep && !was.deep ? 'in' : !deep && was.deep ? 'out' : 'side';
+  was = { deep };
   const swap = async () => {
     cleanup?.(); cleanup = null;
     // كل شاشة بتاخد حاوية جديدة، عشان أحداث الشاشة اللي فاتت متفضلش شغالة
     const old = $('#view'), view = old.cloneNode(false);
     old.replaceWith(view);
     view.classList.remove('is-in'); void view.offsetWidth; view.classList.add('is-in');
-    if (ok) cleanup = (await mod.render(view, params, { navigate })) || null;
-    else deny(view);
+    if (ok) {
+      try { cleanup = (await mod.render(view, params, { navigate })) || null; }
+      catch (e) { record(e, first); crashed(view, e); }
+    } else deny(view);
+    reveal(view);
     $('#top-title').textContent = mod.title || '';
     document.title = `${mod.title ? mod.title + ' — ' : ''}Dress Code`;
   };
   if (document.startViewTransition && !reduced() && !document.hidden) {
-    const vt = document.startViewTransition(swap);
-    vt.ready.catch(() => {}); vt.finished.catch(() => {});
+    const root = document.documentElement;
+    root.dataset.nav = dir;
+    let began = false;
+    const vt = document.startViewTransition(() => { began = true; return swap(); });
+    // النافذة متغطية والمتصفح مش بيرسم: منستناش الحركة، الشاشة تفتح على طول
+    setTimeout(() => { if (!began) vt.skipTransition(); }, 400);
+    vt.ready.catch(() => {}); vt.finished.catch(() => {}).finally(() => { if (my === token) delete root.dataset.nav; });
   } else await swap();
   scrollTo(0, 0);
 }
@@ -207,23 +218,32 @@ async function gate() {
   opened();
   buildNav();
   await route();
+  finishTrash().catch((e) => record(e, 'trash'));
 }
 
 async function start() {
+  initErrors(VERSION, sendErrors);
   initShell();
   $('#ver').textContent = 'نسخة ' + VERSION;
   siteLink();
   ripple(document.body);
+  initMotion(); initQuick();
   await boot();
   await initAuth();
   await initCloud();
   onCloud(paintSync);
   document.getElementById('sync')?.addEventListener('click', () => syncNow());
-  for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => meMenu()); else meBtn(id); }
+  for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => navigate('me')); else meBtn(id); }
   addEventListener('hashchange', route);
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   onAuth(() => gate());
   startIdle();
+  // أول شاشة من الإعدادات: مرة واحدة أول ما البرنامج يفتح
+  if (!sessionStorage.getItem('dc.started')) {
+    sessionStorage.setItem('dc.started', '1');
+    const st = window.dcPrefs?.get().start;
+    if (st && location.hash.length < 3) history.replaceState(null, '', '#/' + st);
+  }
   // قبل الدخول: عشان الجهاز الجديد يشتغل أوفلاين ويجيله التحديث وهو لسه على شاشة الدخول
   registerSW().catch(() => {});
   await gate();

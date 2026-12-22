@@ -2,6 +2,7 @@
 // كل حاجة هنا بيتأكد منها السيرفر نفسه (is_admin): الصفحة دي لوحدها متقدرش تعمل حاجة لحد مش أدمن.
 // مفيش هنا ولا بيانات زباين ولا حجوزات: أرقام بس.
 import { PROJECT } from './project.js';
+import { adminStore, remember, remembered, savedEmail } from './remember.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,9 +17,9 @@ const ago = (t) => {
 };
 const STATUS = { pending: ['مستني موافقة', 'is-pend'], active: ['شغال', 'is-ok'], suspended: ['موقوف', 'is-bad'] };
 
-// الجلسة بتتقفل لما التاب يتقفل (sessionStorage)، ومش بتتخلط مع حساب البرنامج
+// الجلسة بتتقفل لما التاب يتقفل، إلا لو "افتكرني" متعلّم. ومش بتتخلط مع حساب البرنامج
 const sb = self.supabase.createClient(PROJECT.url, PROJECT.key, {
-  auth: { storage: sessionStorage, storageKey: 'dc.admin', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  auth: { storage: adminStore, storageKey: 'dc.admin', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
 });
 
 let shops = [], filter = 'all';
@@ -41,6 +42,7 @@ function show(view) {
 }
 
 // ---------- الدخول ----------
+$('#em').value = savedEmail(); $('#rem').checked = remembered();
 $('#eye').addEventListener('click', () => {
   const p = $('#pw'), on = p.type === 'password';
   p.type = on ? 'text' : 'password';
@@ -55,6 +57,7 @@ $('#lf').addEventListener('submit', async (e) => {
   if (!password) { err.textContent = 'اكتب الباسورد'; $('#pw').focus(); return; }
   b.disabled = true; b.textContent = 'بدخل…';
   try {
+    remember($('#rem').checked, email);
     const { error } = await sb.auth.signInWithPassword({ email, password });
     if (error) throw error;
     $('#pw').value = '';
@@ -88,7 +91,36 @@ async function load() {
   if (error) { $('#se').textContent = msg(error); return; }
   shops = data || [];
   paint();
+  loadErrors();
 }
+
+// ---------- سجل الأخطاء ----------
+// نفس الخطأ من نفس النسخة بيتجمع في سطر واحد، والأحدث فوق
+async function loadErrors() {
+  const box = $('#errs');
+  const { data, error } = await sb.rpc('admin_errors', { days: 14 });
+  if (error) { box.innerHTML = `<p class="ad-empty">${/admin_errors|function|schema/i.test(error.message || '') ? 'سجل الأخطاء لسه مش متفعل على السيرفر.' : esc(msg(error))}</p>`; $('#er-clear').hidden = true; return; }
+  const g = new Map();
+  for (const e of data || []) {
+    const k = `${e.version}|${e.route}|${e.message}`;
+    const x = g.get(k) || { ...e, total: 0, shops: new Set(), first: e.at };
+    x.total += Number(e.count) || 1; if (e.shop) x.shops.add(e.shop); if (e.at < x.first) x.first = e.at;
+    g.set(k, x);
+  }
+  const rows = [...g.values()];
+  $('#er-clear').hidden = !rows.length;
+  $('#er-sum').textContent = rows.length ? `${rows.length} مشكلة مختلفة في آخر 14 يوم` : 'آخر 14 يوم من كل المحلات. رسالة الخطأ ومكانه بس، من غير أي بيانات زباين.';
+  box.innerHTML = rows.length ? rows.map((e, i) => `<details class="ad-err-r" style="--i:${i}">
+    <summary><b>${esc(e.message)}</b><span>${esc(e.route || '—')} · نسخة ${esc(e.version)} · ${e.total} مرة · ${ago(e.at)}${e.shops.size ? ` · ${esc([...e.shops].join('، '))}` : ''}</span></summary>
+    <pre dir="ltr">${esc(e.stack || 'مفيش تفاصيل')}</pre><p dir="ltr">${esc(e.agent || '')}</p>
+  </details>`).join('') : '<p class="ad-empty">مفيش أخطاء. البرنامج شغال تمام ✓</p>';
+}
+$('#er-clear').addEventListener('click', async () => {
+  if (!(await ask(['تمسح سجل الأخطاء؟', 'كل الأخطاء المتسجلة هتتمسح. اعمل كده بعد ما تصلّحها.', 'امسح', 'ad-btn--bad']))) return;
+  const { error } = await sb.rpc('admin_clear_errors');
+  if (error) { $('#se').textContent = msg(error); return; }
+  loadErrors();
+});
 
 function paint() {
   const n = { all: shops.length, pending: 0, active: 0, suspended: 0 };

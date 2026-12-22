@@ -1,17 +1,19 @@
-import { esc, icon, countUp, stagger, $ } from '../ui.js';
+import { esc, icon, countUp, stagger, still, $ } from '../ui.js';
 import { dresses, STATUSES, money, settings } from '../store.js';
 import { db, onChange } from '../db.js';
-import { allBookings, isActive, isLate, pickupMissed, syncAll } from '../bookings.js';
+import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, rel } from '../dates.js';
-import { can, enabled, user } from '../auth.js';
+import { can, enabled, user, isOwner } from '../auth.js';
+import { connected } from '../cloud.js';
+import { fmt } from '../dates.js';
 
 export const title = 'الرئيسية';
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'صباح الخير' : h < 18 ? 'مساء الخير' : 'مساء النور'; };
 
 export async function render(el) {
-  const paint = async () => {
+  const paint = async (calm = false) => {
     const all = await dresses();
     const s = await settings();
     const by = Object.fromEntries(STATUSES.map((x) => [x.id, all.filter((d) => d.status === x.id).length]));
@@ -34,14 +36,48 @@ export async function render(el) {
       ...books.filter((b) => b.status === 'reserved' && (b.pickup === t || b.pickup === t1)).map((b) => [b, `استلام ${rel(b.pickup)}`, 'pickup']),
       ...books.filter((b) => b.status === 'out' && (b.ret === t || b.ret === t1)).map((b) => [b, `رجوع ${rel(b.ret)}`, 'return']),
     ];
+    const nPick = books.filter((b) => b.status === 'reserved' && b.pickup === t).length;
+    const nRet = books.filter((b) => b.status === 'out' && b.ret === t).length;
+    const nLate = books.filter(isLate).length;
+    const line = nLate ? `ابدئي باللي اتأخر: ${nLate === 1 ? 'فستان لسه مرجعش' : `${nLate} فساتين لسه مرجعوش`}.` : nPick + nRet ? 'كل مواعيد النهارده تحت، بزرار لكل خطوة.' : books.length ? 'مفيش مواعيد النهارده.' : 'مفيش حجوزات شغالة دلوقتي.';
     const bctx = agenda.length ? await loadCtx() : null;
+    // حجزين على نفس الفستان في نفس الأيام
+    const dbl = await doubleBookings();
+    // فلوس لسه ليها برة
+    const out = can('money.view') ? await moneyOut() : null;
+    // أول استعمال: لسه مفيش فساتين حقيقية ولا حجوزات
+    const real = all.filter((d) => !d.sample).length, nb = (await db.all('bookings')).length;
+    const lastBk = await db.meta('lastBackup', null);
+    const owner = isOwner(), cloud = connected();
+    const steps = [
+      [real > 0, 'ضيفي أول فستان بصوره', '#/dress/new', can('dress.edit')],
+      [nb > 0, 'اعملي أول حجز', '#/booking/new', can('booking.create')],
+      [cloud, 'اربطي المحل بالسحابة عشان البيانات متضيعش', '#/cloud', owner],
+      [cloud || !!lastBk, 'نزّلي نسخة احتياطي', '#/me', owner && !cloud],
+    ].filter((x) => x[3]);
+    const showSteps = owner && (real === 0 || nb === 0) && steps.some((x) => !x[0]);
+    const bkOld = !showSteps && owner && !cloud && (real || nb) && (!lastBk || Date.now() - lastBk > 7 * 864e5);
 
     el.innerHTML = `
-    <div class="head">
-      <div><h1>${greet()} 👋</h1><p>ده ملخص المحل النهارده، ${new Date().toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="head__acts">${can('booking.create') ? `<a class="btn btn--gold" href="#/booking/new">${icon('calendar')}حجز جديد</a>` : ''}${can('dress.edit') ? `<a class="btn btn--ghost" href="#/dress/new">${icon('plus')}فستان جديد</a>` : ''}</div>
-    </div>
+    <section class="hero st">
+      <div class="hero__t"><small>${new Date().toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })}</small>
+        <h1>${greet()}${me?.name ? `، ${esc(me.name.split(' ')[0])}` : ''}</h1><p>${line}</p></div>
+      <div class="hero__n">${[['استلام النهارده', nPick, ''], ['رجوع النهارده', nRet, ''], ['متأخر', nLate, nLate ? 'is-bad' : '']].map(([l, n, c]) => `<a href="#/bookings?v=today" class="${c}"><b data-n="${n}">0</b><span>${l}</span></a>`).join('')}</div>
+    </section>
+    <nav class="quick" aria-label="حاجات سريعة">${[
+      can('booking.create') && ['booking/new', 'calendar', 'حجز جديد', 'is-gold'],
+      can('dress.edit') && ['dress/new', 'dress', 'فستان جديد', ''],
+      ['bookings?v=cal', 'clock', 'التقويم', ''],
+      can('customer.view') && ['customers', 'users', 'العملاء', ''],
+    ].filter(Boolean).map(([to, ic, l, c]) => `<a class="st ${c}" href="#/${to}"><i>${icon(ic)}</i>${l}</a>`).join('')}</nav>
     ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي رقم سري ليكي وللموظفين، وحددي كل واحدة تشوف إيه. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">احمي البرنامج</span></a>`}
+
+    ${dbl.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>${dbl.length === 1 ? 'فستان محجوز مرتين في نفس الأيام' : `${dbl.length} فساتين محجوزين مرتين في نفس الأيام`}</b>
+      <p style="margin:4px 0 8px">ده بيحصل لو جهازين عملوا حجز وهما من غير نت. افتحي الحجز وغيّري الفستان أو المعاد.</p>
+      <div class="dbl__list">${dbl.map(([a, b]) => `<span>${esc(a.dressCode || '')}: <a href="#/booking/${a.id}">حجز #${a.no}</a> (${fmt(a.pickup, { day: 'numeric', month: 'short' })}) و <a href="#/booking/${b.id}">حجز #${b.no}</a> (${fmt(b.pickup, { day: 'numeric', month: 'short' })})</span>`).join('')}</div></div></section>` : ''}
+    ${showSteps ? `<section class="card st start-steps"><h2 class="sec">${icon('star')}نبدأ؟ <small>${steps.filter((x) => x[0]).length} من ${steps.length}</small></h2>
+      <ol>${steps.map(([done, t, href]) => `<li class="${done ? 'is-done' : ''}">${done ? `<span class="start-steps__ok">${icon('check')}</span><s>${t}</s>` : `<a href="${href}"><span class="start-steps__n"></span>${t}<b aria-hidden="true">←</b></a>`}</li>`).join('')}</ol></section>` : ''}
+    ${bkOld ? `<a class="callout st bk-nag" href="#/me"><span>${icon('archive')}</span><div><b>${lastBk ? `آخر نسخة احتياطي من ${Math.floor((Date.now() - lastBk) / 864e5)} يوم` : 'لسه معملتيش نسخة احتياطي'}</b><br>البيانات على الجهاز ده بس. نزّلي نسخة كل أسبوع، أو اربطي المحل بالسحابة.</div><span class="btn btn--dark btn--sm">نزّلي نسخة</span></a>` : ''}
 
     <section class="card st agenda agenda--gold" style="margin-bottom:22px">
       <h2 class="sec">${icon('clock')}مواعيد النهارده وبكرة <small>${books.length} حجز شغال</small></h2>
@@ -53,7 +89,8 @@ export async function render(el) {
     <div class="kpis">
       <a class="kpi kpi--dark st" href="#/dresses"><span>${icon('dress')}كل الفساتين</span><b data-n="${all.length}">0</b><small>${by.sold ? `منهم ${by.sold} اتباعوا` : 'في المخزن'}</small></a>
       <a class="kpi st" href="#/dresses?s=available"><span>${icon('check')}متاح دلوقتي</span><b data-n="${by.available}" style="color:var(--ok)">0</b><small>جاهز للإيجار</small></a>
-      <a class="kpi st" href="#/dresses?s=booked"><span>${icon('calendar')}محجوز / مع عميلة</span><b data-n="${by.booked + by.out}" style="color:#8A6320">0</b><small>${by.out} مع عملاء دلوقتي</small></a>
+      <a class="kpi st" href="#/dresses?s=booked"><span>${icon('calendar')}محجوز / مع عميلة</span><b data-n="${by.booked + by.out}" style="color:var(--goldT)">0</b><small>${by.out} مع عملاء دلوقتي</small></a>
+      ${out ? `<a class="kpi st" href="#/bookings"><span>${icon('cash')}فلوس لسه برة</span><b style="color:${out.due + out.debt ? 'var(--goldT)' : 'var(--ink)'};font-size:calc(24px*var(--fs))">${money(out.due + out.debt, s.currency)}</b><small>${out.n ? `عند ${out.n} حجز${out.debt ? ` · منها ${money(out.debt, s.currency)} تلف` : ''}` : 'كله مدفوع'}</small></a>` : ''}
       <a class="kpi st" href="#/dresses?s=attention"><span>${icon('alert')}محتاج متابعة</span><b data-n="${attention}" style="color:${attention ? 'var(--bad)' : 'var(--ink)'}">0</b><small>تنظيف · تعديل · تالف</small></a>
     </div>
 
@@ -61,16 +98,16 @@ export async function render(el) {
       <section class="card st">
         <h2 class="sec">حالة الفساتين <small>${all.length} فستان</small></h2>
         <div class="bar">${STATUSES.filter((x) => by[x.id]).map((x, i) => `<i class="bg-${x.tone}" style="width:${(by[x.id] / Math.max(1, all.length)) * 100}%;animation-delay:${i * 80}ms"></i>`).join('')}</div>
-        <div class="legend">${STATUSES.map((x) => `<span><i class="bg-${x.tone}"></i>${x.label} <b>${by[x.id]}</b></span>`).join('')}</div>
+        <div class="legend">${STATUSES.filter((x) => by[x.id]).map((x) => `<span><i class="bg-${x.tone}"></i>${x.label} <b>${by[x.id]}</b></span>`).join('')}</div>
       </section>
 
       ${can('dress.cost') ? `<section class="card st">
         <h2 class="sec">قيمة المخزون <small>للأدمن بس</small></h2>
-        <b style="font-family:var(--f-d);font-size:30px" data-money="${value}">${money(0, s.currency)}</b>
+        <b style="font-family:var(--f-d);font-size:calc(30px*var(--fs))" data-money="${value}">${money(0, s.currency)}</b>
         <p class="hint" style="margin:6px 0 0">${priced < live.length ? `محسوبة من ${priced} فستان بس من ${live.length}. حطي تمن الشرا في باقي الفساتين عشان الرقم يبقى مظبوط.` : 'محسوبة بتمن الشرا لكل الفساتين اللي في المخزن.'}</p>
       </section>` : ''}
 
-      ${can('site.edit') ? `<section class="card st">
+      ${can('site.edit') && (dirty || !published) ? `<section class="card st">
         <h2 class="sec">الموقع</h2>
         ${dirty
           ? `<div class="callout"><span>${icon('upload')}</span><div><b>في تعديلات لسه منزلتش على الموقع.</b><br>اتفضلي انشريها من شاشة الموقع عشان الزباين يشوفوها.</div></div>
@@ -84,9 +121,12 @@ export async function render(el) {
         <div class="log">${log.length ? log.map((l) => `<div><span>${enabled() && l.by ? `<b>${esc(l.by)}</b> · ` : ''}${esc(l.text)}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
       </section>
     </div>`;
+    const enter = () => {
     stagger(el);
     el.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n));
     const m = $('[data-money]', el); if (m) countUp(m, +m.dataset.money, { dur: 1200, fmt: (n) => money(Math.round(n), s.currency) });
+    };
+    if (calm) still(enter); else enter();
   };
   el.addEventListener('click', (e) => {
     const w = e.target.closest('[data-wa]'); if (w) { loadCtx().then((c) => openWA(w.dataset.wa, w.dataset.b, c)); return; }
@@ -95,6 +135,6 @@ export async function render(el) {
   await syncAll();
   await paint();
   let tm;
-  const off = onChange((name) => { if (['dresses', 'meta', 'bookings', 'payments'].includes(name)) { clearTimeout(tm); tm = setTimeout(paint, 250); } });
+  const off = onChange((name) => { if (['dresses', 'meta', 'bookings', 'payments'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint(true), 250); } });
   return () => { clearTimeout(tm); off(); };
 }

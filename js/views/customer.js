@@ -1,5 +1,5 @@
 // عميلة واحدة: بياناتها، صورة البطاقة (محمية)، حجوزاتها وفلوسها.
-import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp } from '../ui.js';
+import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, tabs, tabBar, askedTab } from '../ui.js';
 import { db, onChange } from '../db.js';
 import { settings, money, normalizePhone, validPhone } from '../store.js';
 import { PAY, waLink } from '../bookings.js';
@@ -19,6 +19,7 @@ export async function render(el, params, { navigate }) {
   title = c.name || 'عميلة';
   c.tags ||= [];
   const m = (n) => money(n, s.currency);
+  let tab = askedTab() || 'books';
   let x, ctx, cards, pays, shown = new Set();
   // صور البطاقة المتشفرة بتتفك في الذاكرة بس، والروابط بتتمسح أول ما الشاشة تتقفل
   let urls = {};
@@ -62,21 +63,17 @@ export async function render(el, params, { navigate }) {
       <div class="kpi ${x.debt || x.due ? 'kpi--bad' : 'kpi--dark'} st"><span>${icon('alert')}عليها</span><b data-n="${x.debt + x.due}" data-money>0</b><small>${x.debt ? `تعويض ${m(x.debt)}` : ''}${x.debt && x.due ? ' + ' : ''}${x.due ? `باقي حجز ${m(x.due)}` : ''}${!x.debt && !x.due ? 'مفيش' : ''}</small></div>
     </div>
 
-    <div class="form">
-      <div class="stack">
-        <section class="card st">
+    ${tabBar([['books', 'الحجوزات', 'calendar', x.bookings.length], ['money', 'الفلوس', 'cash', pays.length], ...(idAdd || idView ? [['id', 'البطاقة', 'eyeOff', cards.length]] : []), ['info', 'البيانات', 'user']])}
+        <section class="card st" data-pane="books">
           <h2 class="sec">${icon('calendar')}الحجوزات <small>${x.bookings.length}</small></h2>
           <div class="rows">${x.bookings.length ? x.bookings.map((b) => rowHTML(b, ctx, { wa: b.status === 'reserved' ? 'pickup' : b.status === 'out' ? 'return' : '' })).join('') : '<p class="hint">لسه مفيش حجوزات.</p>'}</div>
         </section>
-        <section class="card st">
+        <section class="card st" data-pane="money">
           <h2 class="sec">${icon('cash')}الفلوس <small>${pays.length} حركة</small></h2>
           ${pays.length ? `<div class="plist">${pays.map((p) => { const b = x.bookings.find((y) => y.id === p.bookingId); const out = ['ins_out', 'refund'].includes(p.kind);
             return `<div class="prow"><span class="prow__k">${PAY[p.kind] || p.kind}${b ? ` · <a href="#/booking/${b.id}">حجز ${b.no}</a>` : ''}</span><span class="hint">${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })} · ${esc(p.method || '')}</span><b class="${out ? 'neg' : ['ins_in', 'deduct'].includes(p.kind) ? 'held' : 'pos'}">${out ? '−' : p.kind === 'deduct' ? '' : '+'}${m(p.amount)}</b></div>`; }).join('')}</div>` : '<p class="hint">مفيش فلوس اتسجلت لسه.</p>'}
         </section>
-      </div>
-
-      <div class="stack">
-        ${idAdd || idView ? `<section class="card st idcard">
+        ${idAdd || idView ? `<section class="card st idcard" data-pane="id">
           <h2 class="sec">${icon('eyeOff')}صورة البطاقة <small>${enabled() ? 'متشفرة' : 'محمية'}</small></h2>
           <p class="hint" style="margin:0 0 12px">${enabled()
             ? `متشفرة على الجهاز ده، ومبتطلعش على الموقع أبداً. ${idView ? 'بتبان مطموسة، ودوسي عليها عشان تتفتح، وكل مرة بتتفتح بتتسجل باسمك.' : 'تقدري تصوّريها، بس فتحها محتاج صلاحية من صاحبة المحل.'}`
@@ -92,6 +89,7 @@ export async function render(el, params, { navigate }) {
             return `<div class="idc${k ? ' has' : ''}${shown.has(side) ? ' is-shown' : ''}" data-side="${side}">${body}</div>`; }).join('')}</div>
         </section>` : ''}
 
+        <div class="stack" data-pane="info">
         <section class="card st">
           <h2 class="sec">${icon('users')}البيانات</h2>
           <div class="fgrid">
@@ -108,8 +106,8 @@ export async function render(el, params, { navigate }) {
         </section>
 
         ${x.bookings.length || !can('customer.delete') ? '' : `<button class="btn btn--ghost st" id="c-del" style="color:var(--bad);justify-self:start">${icon('trash')}امسحي العميلة</button>`}
-      </div>
-    </div>`;
+        </div>`;
+    tabs(el, 'customer/' + c.id, tab, (k) => { tab = k; });
     stagger(el);
     if (!edit) {
       $$('[data-f], #c-no, #tags button', el).forEach((i) => { i.disabled = true; });
@@ -150,7 +148,7 @@ export async function render(el, params, { navigate }) {
     if (e.target.closest('#tag-new')) {
       const v = await modal(`<h3 class="modal__t">تاج جديد</h3><input class="in" id="tn" placeholder="مثلاً: بتحب الدانتيل"><div class="modal__acts"><button class="btn btn--gold" data-ok>ضيفي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
         (box, done) => { $('#tn', box).focus(); $('[data-ok]', box).onclick = () => done($('#tn', box).value.trim()); $('[data-no]', box).onclick = () => done(null); $('#tn', box).onkeydown = (k) => k.key === 'Enter' && done($('#tn', box).value.trim()); });
-      if (v && !c.tags.includes(v)) { c.tags.push(v); await saveCustomer(c, 'تاجات'); paint(); }
+      if (v && !c.tags.includes(v)) { c.tags.push(v); await saveCustomer(c, 'تاجات'); still(paint); }
       return;
     }
     const sh = e.target.closest('[data-show]');
@@ -162,7 +160,7 @@ export async function render(el, params, { navigate }) {
       } else { shown.add(side); sh.closest('.idc').classList.add('is-shown'); await logIdView(c); }
       return;
     }
-    if (e.target.closest('[data-unlock]')) { if (await askPin('عشان تفتحي صور البطايق المتشفرة')) { await load(); paint(); } return; }
+    if (e.target.closest('[data-unlock]')) { if (await askPin('عشان تفتحي صور البطايق المتشفرة')) { await load(); still(paint); } return; }
     const del = e.target.closest('[data-del]');
     if (del && await confirmBox('تمسحي صورة البطاقة؟', 'الصورة هتتمسح من الجهاز ومش هترجع.', { ok: 'امسحي' })) { await deleteIdCard(cards.find((y) => y.id === del.dataset.del), c); return; }
     const w = e.target.closest('[data-wa]');
@@ -175,7 +173,7 @@ export async function render(el, params, { navigate }) {
   let rt;
   const off = onChange((name) => {
     if (!['idcards', 'bookings', 'payments'].includes(name)) return;
-    clearTimeout(rt); rt = setTimeout(async () => { await load(); paint(); }, 200);
+    clearTimeout(rt); rt = setTimeout(async () => { await load(); still(paint); }, 200);
   });
   return () => { off(); clearTimeout(rt); freeUrls(); };
 }

@@ -3,7 +3,7 @@
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('no-motion');
 
 const P = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -42,6 +42,11 @@ const P = {
   erase: '<path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/>',
   lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3M12 15v2"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
+  logout: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M9 8l-4 4 4 4M5 12h10"/>',
+  print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
+  user: '<circle cx="12" cy="8" r="4.2"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   key: '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>',
   shield: '<path d="M12 2.8l7.5 3v5.6c0 4.7-3.2 8.4-7.5 9.8-4.3-1.4-7.5-5.1-7.5-9.8V5.8z"/><path d="M8.8 12l2.2 2.2 4.4-4.6"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="3.5"/>',
@@ -53,12 +58,20 @@ export const icon = (name, cls = '') => name === 'tiktok'
   : `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ''}</svg>`;
 
 // تنبيه صغير بيطلع تحت
-export function toast(text, tone = 'ok', ms = 2600) {
+// act: زرار جوه التنبيه زي "رجّعي"، ومعاه خط بيوري الوقت الفاضل
+export function toast(text, tone = 'ok', ms = 2600, act = null) {
   const t = document.createElement('div');
   t.className = `toast toast--${tone}`;
   t.innerHTML = `${icon(tone === 'bad' ? 'alert' : tone === 'info' ? 'info' : 'check')}<span>${esc(text)}</span>`;
+  const out = () => { clearTimeout(tm); if (t.classList.contains('is-out')) return; t.classList.add('is-out'); setTimeout(() => t.remove(), reduced() ? 0 : 300); };
+  if (act) {
+    t.classList.add('toast--act'); t.style.setProperty('--ms', ms + 'ms');
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = act.label;
+    b.addEventListener('click', () => { out(); act.run(); });
+    t.append(b, document.createElement('i'));
+  }
   $('#toasts').appendChild(t);
-  setTimeout(() => { t.classList.add('is-out'); t.addEventListener('animationend', () => t.remove(), { once: true }); }, ms);
+  const tm = setTimeout(out, ms);
 }
 
 // نافذة: بترجع Promise بالنتيجة
@@ -82,9 +95,32 @@ export function confirmBox(title, text, { ok = 'أيوه', tone = 'bad' } = {}) 
   (box, done) => { $('[data-ok]', box).onclick = () => done(true); $('[data-no]', box).onclick = () => done(false); });
 }
 
+// إعادة رسم هادية: البيانات اتغيرت والشاشة هي هي، فمفيش داعي الكروت تدخل والأرقام تعدّ من الأول
+let quiet = false;
+export function still(fn) { quiet = true; try { return fn(); } finally { quiet = false; } }
+
+// تبويبات الصفحة: tabBar بيرسم الزراير، وtabs بيشغّلها. كل قسم عليه data-pane، والتبويب المفتوح بيتكتب في الرابط
+export const tabBar = (list) => `<div class="set-tabs" role="tablist">${list.map(([k, l, ic, n]) => `<button type="button" class="chip" role="tab" data-tab="${k}">${icon(ic)}${l}${n ? ` <b>${n}</b>` : ''}</button>`).join('')}</div>`;
+export function tabs(el, base, cur, on) {
+  const keys = $$('[data-tab]', el).map((b) => b.dataset.tab);
+  let moved = false; // الحركة مع الدوسة بس، مش مع كل إعادة رسم
+  const go = (k) => {
+    $$('[data-tab]', el).forEach((b) => { const y = b.dataset.tab === k; b.classList.toggle('is-on', y); b.setAttribute('aria-selected', y); if (y) b.parentElement.scrollTo?.({ left: b.offsetLeft - b.parentElement.clientWidth / 2 + b.offsetWidth / 2, behavior: reduced() ? 'auto' : 'smooth' }); });
+    $$('[data-pane]', el).forEach((p) => { p.hidden = p.dataset.pane !== k; p.classList.toggle('pane-in', moved && !p.hidden); });
+  };
+  const first = keys.includes(cur) ? cur : keys[0];
+  go(first); moved = true;
+  $('.set-tabs', el).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]'); if (!b) return;
+    go(b.dataset.tab); history.replaceState(null, '', `#/${base}?t=${b.dataset.tab}`); on?.(b.dataset.tab);
+  });
+  return go;
+}
+export const askedTab = () => new URLSearchParams(location.hash.split('?')[1] || '').get('t');
+
 // أرقام بتعد لحد قيمتها
 export function countUp(el, to, { dur = 900, fmt = (n) => Math.round(n).toLocaleString('ar-EG-u-nu-latn') } = {}) {
-  if (reduced()) { el.textContent = fmt(to); return; }
+  if (reduced() || quiet) { el.textContent = fmt(to); return; }
   const t0 = performance.now();
   const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = fmt(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
@@ -106,5 +142,6 @@ export function ripple(root) {
 
 // العناصر بتدخل ورا بعض
 export function stagger(el, sel = '.st') {
+  if (quiet) { $$(sel, el).forEach((n) => n.classList.remove('st')); return; }
   $$(sel, el).forEach((n, i) => n.style.setProperty('--i', Math.min(i, 14)));
 }

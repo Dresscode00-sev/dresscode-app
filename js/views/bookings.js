@@ -1,4 +1,4 @@
-import { esc, icon, $, $$, stagger, countUp } from '../ui.js';
+import { esc, icon, $, $$, stagger, countUp, still, reduced } from '../ui.js';
 import { onChange } from '../db.js';
 import { allBookings, isActive, isLate, pickupMissed, blockEnd, effectiveReturn, BSTATUS, syncAll } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
@@ -132,15 +132,15 @@ export async function render(el, _p, { navigate }) {
     <div class="rows" id="all-rows">${rows.length ? rows.map((b) => rowHTML(b, ctx, {})).join('') : `<div class="empty">${icon('calendar')}<p>مفيش حجوزات بالمواصفات دي.</p></div>`}</div>`;
   }
 
-  async function paint({ load = true } = {}) {
+  async function paint({ load = true, calm = false } = {}) {
     if (load) { await syncAll(); [list, ctx] = await Promise.all([allBookings(), loadCtx()]); }
     const act = list.filter(isActive).length;
     $('#sub', el).textContent = act ? `${act} حجز شغال · ${list.filter(isLate).length ? list.filter(isLate).length + ' متأخر' : 'مفيش متأخرين'}` : 'لسه مفيش حجوزات شغالة';
     paintSeg();
     const body = $('#body', el);
     body.innerHTML = state.v === 'cal' ? calView() : state.v === 'all' ? allView() : todayView();
-    stagger(body);
-    body.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n));
+    const enter = () => { stagger(body); body.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n)); };
+    if (calm) still(enter); else enter();
   }
 
   el.addEventListener('click', async (e) => {
@@ -153,29 +153,42 @@ export async function render(el, _p, { navigate }) {
       const k = +c.dataset.cal;
       if (k === 0) { state.y = now.getFullYear(); state.m = now.getMonth(); state.day = today(); }
       else { const d = new Date(state.y, state.m + k, 1); state.y = d.getFullYear(); state.m = d.getMonth(); }
-      paint({ load: false }); return;
+      month(k); return;
     }
     const d = e.target.closest('[data-day]');
     if (d) {
       state.day = d.dataset.day;
       const pd = parse(state.day);
       if (pd.getMonth() !== state.m) { state.y = pd.getFullYear(); state.m = pd.getMonth(); }
-      paint({ load: false });
+      paint({ load: false, calm: true });
       if (matchMedia('(max-width:900px)').matches) $('.cal-day', el)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     const st = e.target.closest('[data-st]');
-    if (st) { state.status = st.dataset.st; paint({ load: false }); return; }
+    if (st) { state.status = st.dataset.st; paint({ load: false, calm: true }); return; }
     // الصف كله بيفتح الحجز
     const row = e.target.closest('.brow');
     if (row && !e.target.closest('a,button')) row.querySelector('.brow__a')?.click();
   });
-  el.addEventListener('change', (e) => { if (e.target.id === 'cal-dress') { state.dress = e.target.value; paint({ load: false }); } });
+  // الشهر الجديد بيدخل من ناحيته: الجاي من الشمال، واللي فات من اليمين
+  function month(k) {
+    paint({ load: false, calm: true });
+    if (k && !reduced()) $('.cal__grid', el)?.animate([{ opacity: 0, transform: `translateX(${k > 0 ? -46 : 46}px)` }, { opacity: 1, transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.22,.9,.3,1)' });
+  }
+  // على الموبايل: سحبة يمين أو شمال على التقويم بتقلب الشهر
+  let tx = 0, ty = 0;
+  el.addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (!e.target.closest('.cal__grid')) return;
+    const x = e.changedTouches[0].clientX - tx, y = e.changedTouches[0].clientY - ty;
+    if (Math.abs(x) > 60 && Math.abs(x) > Math.abs(y) * 1.6) $(`[data-cal="${x > 0 ? 1 : -1}"]`, el)?.click();
+  }, { passive: true });
+  el.addEventListener('change', (e) => { if (e.target.id === 'cal-dress') { state.dress = e.target.value; paint({ load: false, calm: true }); } });
   el.addEventListener('input', (e) => {
     if (e.target.id === 'bq') {
       state.text = e.target.value;
       const pos = e.target.selectionStart;
-      paint({ load: false });
+      paint({ load: false, calm: true });
       const i = $('#bq', el); i.focus(); i.setSelectionRange(pos, pos);
     }
   });
@@ -183,6 +196,6 @@ export async function render(el, _p, { navigate }) {
   await paint();
   // لو حاجة اتغيرت (من تاب تاني مثلاً) نعيد الرسم مرة واحدة بعد ما التغييرات تخلص
   let tm;
-  const off = onChange((name) => { if (['bookings', 'payments', 'customers'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint(), 250); } });
+  const off = onChange((name) => { if (['bookings', 'payments', 'customers'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint({ calm: true }), 250); } });
   return () => { clearTimeout(tm); off(); };
 }

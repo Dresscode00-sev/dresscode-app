@@ -1,4 +1,4 @@
-import { esc, icon, $, $$, toast, stagger } from '../ui.js';
+import { esc, icon, $, $$, toast, stagger, tabs, tabBar, askedTab } from '../ui.js';
 import { site, saveSite, normalizePhone, validPhone } from '../store.js';
 import { db } from '../db.js';
 import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
@@ -37,12 +37,12 @@ export async function render(el) {
   el.innerHTML = `
   <div class="head">
     <div><h1>الموقع</h1><p>أي حاجة تعدّليها هنا بتتحفظ على طول، وبتظهر للزباين لما تدوسي "انشري".</p></div>
-    <div class="head__acts"><a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a><button type="button" class="btn btn--gold" id="go-pub">${icon('upload')}انشري</button></div>
+    <div class="head__acts"><a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a></div>
   </div>
-  <p class="hint" id="saved" style="margin:-10px 0 16px;display:flex;gap:6px;align-items:center"></p>
+  ${tabBar([['info', 'بيانات المحل', 'wa'], ['look', 'الشكل والكلام', 'phone'], ['offer', 'العروض', 'star'], ['pub', 'النشر', 'upload']])}
 
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));align-items:start">
-    <section class="card st stack" style="gap:14px">
+  <div class="site-p">
+    <section class="card st stack" style="gap:14px" data-pane="info">
       <h2 class="sec" style="margin:0">${icon('wa')}التواصل وبيانات المحل</h2>
       <div class="f"><label for="wa">رقم الواتساب <span class="hint" id="wa-ok"></span></label>
         <div style="display:flex;gap:8px"><input class="in in--ltr" id="wa" inputmode="tel" placeholder="01xxxxxxxxx" value="${esc(s.brand.whatsapp)}"><a class="btn btn--wa btn--icon" id="wa-test" target="_blank" rel="noopener" title="جربي الرقم">${icon('wa')}</a></div>
@@ -67,6 +67,7 @@ export async function render(el) {
         <span class="hint">لما تحطيه بيظهر زرار تيك توك عريض جنب الواتساب في الموقع، وزرار صغير فوق وفي الشريط اللي تحت على الموبايل.</span></div>
     </section>
 
+    <div class="set-g" data-pane="look">
     <section class="card st stack" style="gap:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <h2 class="sec" style="margin:0">الشكل والكلام</h2>
@@ -77,8 +78,9 @@ export async function render(el) {
     </section>
 
     <section class="card st stack" style="gap:12px" id="frame"></section>
+    </div>
 
-    <section class="card st stack" style="gap:12px">
+    <section class="card st stack" style="gap:12px" data-pane="offer">
       <h2 class="sec" style="margin:0">شريط العروض</h2>
       <label class="toggle"><span><b>اعرضي شريط العروض</b><small>بيظهر فوق خالص في الموقع، ويختفي لوحده بعد آخر يوم</small></span><span class="sw"><input type="checkbox" id="promo-on"${s.promo.visible ? ' checked' : ''}><i></i></span></label>
       <div class="f"><label for="promo-text">كلام العرض</label><input class="in" id="promo-text" value="${esc(s.promo.text)}"></div>
@@ -88,10 +90,15 @@ export async function render(el) {
       <label class="toggle"><span><b>اللمعة الدهبي</b><small>النجوم الصغيرة اللي بتتحرك في أول الصفحة</small></span><span class="sw"><input type="checkbox" id="sparkles"${s.settings.sparkles ? ' checked' : ''}><i></i></span></label>
     </section>
 
-    <section class="card st stack" style="gap:12px" id="publish"></section>
-  </div>`;
+    <section class="card st stack" style="gap:12px" id="publish" data-pane="pub"></section>
+  </div>
+  <div class="savebar" id="pubbar"><span class="savebar__msg" id="saved"></span><button type="button" class="btn btn--gold" id="go-pub">${icon('upload')}انشري للزباين</button></div>`;
   stagger(el);
-  $('#go-pub', el).addEventListener('click', () => $('#publish', el).scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  // في تبويب النشر نفسه مفيش داعي للشريط اللي تحت
+  const bar = (k) => { $('#pubbar', el).hidden = k === 'pub'; };
+  const goTab = tabs(el, 'site', askedTab(), bar);
+  bar(askedTab());
+  $('#go-pub', el).addEventListener('click', () => { goTab('pub'); bar('pub'); scrollTo({ top: 0, behavior: 'smooth' }); });
 
   // ---------- التواصل ----------
   const waCheck = () => {
@@ -280,5 +287,5 @@ export async function render(el) {
     <div class="fgrid"><div class="f"><label for="gh-owner">الحساب</label><input class="in in--ltr" id="gh-owner" value="${esc(gh.owner)}"></div><div class="f"><label for="gh-repo">المستودع</label><input class="in in--ltr" id="gh-repo" value="${esc(gh.repo)}"></div></div>
     <button class="btn btn--dark" id="gh-save" style="justify-self:start">اربطي</button>`;
   paintPublish();
-  $('#saved', el).innerHTML = (await db.meta('siteDirty', false)) ? 'في تعديلات لسه متنشرتش' : '';
+  $('#saved', el).innerHTML = (await db.meta('siteDirty', false)) ? '<span class="dirty-dot"></span>في تعديلات لسه متنشرتش' : 'الموقع محدّث';
 }
