@@ -13,9 +13,11 @@ import { initMotion, reveal } from './motion.js';
 import { initQuick } from './quick.js';
 import { finishTrash } from './remove.js';
 import { initSound, sound } from './sound.js';
+import { initLink } from './link.js';
+import { initWa } from './wa.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 
-export const VERSION = '0.9.1';
+export const VERSION = '0.10.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -160,7 +162,8 @@ function deny(view, mod) {
 
 let cleanup = null, token = 0, was = null;
 const DETAIL = /^(dress|booking|customer)\/|^staff\/./;
-async function route() {
+async function route(calm = false) {
+  calm = calm === true; // بيتنده من hashchange كمان
   if (!signedIn()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
   const my = ++token;
@@ -179,20 +182,24 @@ async function route() {
   // اتجاه الحركة: داخلة على تفاصيل، راجعة لورا، أو شاشة جنب شاشة
   const deep = DETAIL.test(path), dir = was === null ? '' : deep && !was.deep ? 'in' : !deep && was.deep ? 'out' : 'side';
   was = { deep };
+  const y = scrollY;
   const swap = async () => {
     cleanup?.(); cleanup = null;
     // كل شاشة بتاخد حاوية جديدة، عشان أحداث الشاشة اللي فاتت متفضلش شغالة
     const old = $('#view'), view = old.cloneNode(false);
     old.replaceWith(view);
-    view.classList.remove('is-in'); void view.offsetWidth; view.classList.add('is-in');
+    view.classList.remove('is-in'); void view.offsetWidth;
+    // حركة الدخول مرة واحدة بس: أي تحديث بعدها بيحصل في مكانه من غير ما الشاشة تتحرك
+    if (!calm) { view.classList.add('is-in'); setTimeout(() => view.classList.remove('is-in'), 1600); }
     if (ok) {
       try { cleanup = (await mod.render(view, params, { navigate })) || null; }
       catch (e) { record(e, first); crashed(view, e); }
     } else deny(view);
-    reveal(view);
+    if (calm) { view.querySelectorAll('.st').forEach((n) => n.classList.remove('st')); scrollTo(0, y); } else reveal(view);
     $('#top-title').textContent = mod.title || '';
     document.title = `${mod.title ? mod.title + ' — ' : ''}Dress Code`;
   };
+  if (calm) { await swap(); return; }
   if (document.startViewTransition && !reduced() && !document.hidden) {
     const root = document.documentElement;
     root.dataset.nav = dir;
@@ -214,19 +221,31 @@ function signInScreen() {
   if (!enabled() || (activePeople().length === 1 && usesPassword(o))) return showEntry();
   return showLock({ owner: usesPassword(o) ? () => showEntry({ back: { text: 'اختيار الاسم', go: signInScreen } }) : null });
 }
+let shown = '';
 async function gate() {
   if (signedIn()) { closeLock(); closeEntry(); }
   else if (entryOpen()) return; // بيدخل دلوقتي: البيانات وهي بتنزل متفتحش شاشة الأسامي فوقيها
   if (!signedIn()) {
-    cleanup?.(); cleanup = null;
+    cleanup?.(); cleanup = null; shown = '';
     $('#view').innerHTML = '';
     await signInScreen();
     if (!signedIn()) return; // اللي فتح الشاشة هو اللي هيكمّل
   }
   opened();
   buildNav();
-  await route();
+  // نفس الشخص بنفس الصلاحيات والبيانات بس اتحدثت في الخلفية: الشاشة المفتوحة متتحركش
+  const u = who(), sig = JSON.stringify([u?.id, u?.role, u?.perms, enabled()]);
+  const calm = sig === shown && !!$('#view').children.length; shown = sig;
+  if (!calm) await route();
+  else if (/^#\/(staff|me|cloud)\/?(\?|$)/.test(location.hash) && !$('#modal').open) await route(true);
   finishTrash().catch((e) => record(e, 'trash'));
+}
+
+// الموبايل: من غير حاجات المتصفح (قايمة الضغطة الطويلة على الصور واللينكات)
+function appFeel() {
+  if (!matchMedia('(pointer: coarse)').matches) return;
+  document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea, .can-sel')) e.preventDefault(); });
+  document.addEventListener('dragstart', (e) => e.preventDefault());
 }
 
 async function start() {
@@ -235,7 +254,7 @@ async function start() {
   $('#ver').textContent = 'نسخة ' + VERSION;
   siteLink();
   ripple(document.body);
-  initMotion(); initQuick(); initSound();
+  initMotion(); initQuick(); initSound(); initLink(); initWa(); appFeel();
   await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث
   await boot();
   await initAuth();

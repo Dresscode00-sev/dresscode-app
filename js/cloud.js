@@ -20,7 +20,11 @@ let cfg = null;      // meta 'cloud' (على الجهاز ده بس): { url, key
 let sb = null;
 let acct = null;     // الحساب الداخل على السيرفر دلوقتي: { uid, shopId, staffId, role, perms, kind }
 let chan = null;
-const st = { phase: 'off', pending: 0, waiting: 0, last: null, error: '', note: '' };
+// نوع الجهاز ده ورقمه: عشان الأجهزة تعرف مين فاتح معاها (من غير أي أسامي)
+export const KIND = !window.dcShell && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900 ? 'phone' : 'pc';
+const DEV = (() => { try { let d = localStorage.getItem('dc.dev'); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem('dc.dev', d); } return d; } catch { return Math.random().toString(36).slice(2, 12); } })();
+function readSeen() { try { return JSON.parse(localStorage.getItem('dc.seen')) || {}; } catch { return {}; } }
+const st = { phase: 'off', pending: 0, waiting: 0, last: null, error: '', note: '', peers: {}, seen: readSeen() };
 const subs = new Set();
 const set = (p) => { Object.assign(st, p); subs.forEach((f) => f(st)); };
 export const onCloud = (fn) => { subs.add(fn); fn(st); return () => subs.delete(fn); };
@@ -207,6 +211,14 @@ async function push() {
 }
 
 // ---------- التنزيل ----------
+// نفس البيانات اللي على الجهاز بالظبط (غالباً تعديل الجهاز ده وراجع له): الشاشة مالهاش لازمة تترسم تاني
+const HAS_FILES = new Set(['photos', 'idcards']);
+const flat = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+async function same(store, id, rec) {
+  if (HAS_FILES.has(store) || (store === 'meta' && id === 'visitPhoto')) return false;
+  const old = await db.get(store, id);
+  return !!old && flat(old) === flat(rec);
+}
 async function apply(r, pend, touched) {
   if (r.store === 'dcost') {
     if (pend.has('dresses:' + r.id)) return;
@@ -224,6 +236,7 @@ async function apply(r, pend, touched) {
     // السطر لازم يبقى عليه رقمه زي ما هو على السيرفر (سطر بايظ ميوقفش المزامنة)
     if (!rec || typeof rec !== 'object') return;
     if (r.store !== 'meta') rec.id = r.id;
+    if (await same(r.store, r.id, rec)) return;
     await db.putRemote(r.store, rec);
   }
   touched.add(r.store);
@@ -239,9 +252,10 @@ async function pullFrom(cur, only) {
     if (error) throw error;
     for (const r of data) {
       // سطر واحد بايظ (أو صورة بطاقة مش موجودة على السيرفر) ميوقفش المزامنة كلها: بيتساب ويكمل
-      try { await apply(r, pend, touched); }
+      let fresh = false;
+      try { const t = new Set(); await apply(r, pend, t); fresh = t.size > 0; t.forEach((x) => touched.add(x)); }
       catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError/i.test(e?.message || '')) throw e; console.warn('سطر اتساب في المزامنة', r.store, r.id, e); set({ note: 'في حاجة على السيرفر مقدرتش تنزل، والباقي اتزامن عادي' }); }
-      if (r.store === 'meta' && (r.id === 'staff' || r.id === 'vault')) staffCh = true;
+      if (r.store === 'meta' && (r.id === 'staff' || r.id === 'vault') && fresh) staffCh = true;
       cur = r.seq;
     }
     if (!only) { cfg.cursors[acct.uid] = cur; await save(); }
@@ -276,6 +290,7 @@ async function run() {
   if (!connected()) return;
   if (running) { again = true; return; }
   running = true;
+  let slow = null;
   try {
     if (!navigator.onLine) { await counts(); set({ phase: 'offline' }); return; }
     await client();
@@ -288,15 +303,19 @@ async function run() {
     if (!acct) { await stopped(); await counts(); set({ phase: 'login' }); return; }
     // المحل اتوافق عليه بعد ما اتعمل: حسابات الموظفين بتتعمل دلوقتي
     if (acct.role === 'owner' && A.isOwner() && A.vaultOpen() && A.people().some((u) => !u.cloud || u.cloud.stale)) await team();
-    set({ phase: 'syncing' });
+    // المزامنة العادية بتحصل في الخلفية من غير ما حاجة تلف قدام حد. العلامة بتظهر لو المزامنة كانت واقفة، أو لو طوّلت
+    if (st.phase !== 'synced') set({ phase: 'syncing' });
+    slow = setTimeout(() => set({ phase: 'syncing' }), 4000);
     const work = async () => { await push(); await pull(); };
     if (navigator.locks) await navigator.locks.request('dc-sync', work); else await work();
     await counts();
+    clearTimeout(slow);
     set({ phase: 'synced', last: Date.now(), error: '' });
   } catch (e) {
     await counts().catch(() => {});
     set({ phase: navigator.onLine ? 'error' : 'offline', error: msg(e) });
   } finally {
+    clearTimeout(slow);
     running = false;
     if (again) { again = false; kick(300); }
   }
@@ -305,9 +324,21 @@ async function run() {
 function live() {
   if (!sb || !cfg?.shopId) return;
   if (chan) sb.removeChannel(chan);
-  chan = sb.channel('dc-' + cfg.shopId)
+  const ch = chan = sb.channel('dc-' + cfg.shopId, { config: { presence: { key: DEV } } });
+  chan.on('presence', { event: 'sync' }, () => { if (ch === chan) peers(ch.presenceState()); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'records', filter: `shop_id=eq.${cfg.shopId}` }, () => kick(400))
-    .subscribe();
+    .subscribe((s) => {
+      if (ch !== chan) return;
+      if (s === 'SUBSCRIBED') ch.track({ k: KIND }).catch(() => {}); else peers({});
+    });
+}
+// الأجهزة التانية اللي فاتحة على نفس المحل دلوقتي، وآخر مرة كل نوع كان فاتح
+function peers(state) {
+  const n = {}, now = Date.now(), seen = { ...st.seen };
+  for (const [key, list] of Object.entries(state)) { const k = list?.[0]?.k; if (key !== DEV && (k === 'pc' || k === 'phone')) n[k] = (n[k] || 0) + 1; }
+  for (const k of ['pc', 'phone']) if (n[k] || st.peers[k]) seen[k] = now;
+  try { localStorage.setItem('dc.seen', JSON.stringify(seen)); } catch { /* */ }
+  set({ peers: n, seen });
 }
 
 // البرنامج اتقفل: الجهاز بيخرج من حساب السيرفر، فمفيش "مفتاح" لحد متساب على جهاز مقفول
@@ -319,7 +350,7 @@ const onLocked = (u) => {
   sb.auth.signOut({ scope: 'local' }).catch(() => {});
   acct = null;
   if (chan) { sb.removeChannel(chan); chan = null; }
-  set({ phase: 'login', error: '' });
+  set({ phase: 'login', error: '', peers: {} });
 };
 
 let started = false;
@@ -623,7 +654,9 @@ export async function unlink() {
   cfg = null; sb = null; acct = null; chan = null;
   await db.delRemote('meta', 'cloud');
   localStorage.removeItem('dc.sb');
-  set({ phase: 'off', pending: 0, waiting: 0, error: '', note: '' });
+  localStorage.removeItem('dc.seen');
+  set({ phase: 'off', pending: 0, waiting: 0, error: '', note: '', peers: {}, seen: {} });
 }
 
 export const syncNow = () => kick(0);
+export async function syncWait() { clearTimeout(timer); for (let i = 0; running && i < 100; i++) await new Promise((r) => setTimeout(r, 100)); await run(); }

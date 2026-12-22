@@ -144,6 +144,7 @@ export function ripple(root) {
 
 // العناصر بتدخل ورا بعض
 export function stagger(el, sel = '.st') {
+  el.classList.toggle('is-calm', quiet);
   if (quiet) { $$(sel, el).forEach((n) => n.classList.remove('st')); return; }
   $$(sel, el).forEach((n, i) => n.style.setProperty('--i', Math.min(i, 14)));
 }

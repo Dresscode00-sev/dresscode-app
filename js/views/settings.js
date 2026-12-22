@@ -10,6 +10,7 @@ import { db } from '../db.js';
 import { backupFlow, restoreFlow } from './me.js';
 import { themeWave } from '../motion.js';
 import { sound } from '../sound.js';
+import { waCard, mountWa } from '../wa.js';
 import { remembered, savedEmail, remember, toUser } from '../remember.js';
 import { forgetMe } from '../auth.js';
 
@@ -113,6 +114,7 @@ export async function render(el) {
         <textarea class="in" id="terms" rows="6">${esc(s.receiptTerms ?? DEFAULT_TERMS)}</textarea>
       </section>`,
     msgs: () => `
+      ${waCard()}
       <section class="card st stack" style="gap:12px;grid-column:1/-1">
         <h2 class="sec" style="margin:0">${icon('wa')}رسايل الواتساب</h2>
         <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
@@ -148,9 +150,12 @@ export async function render(el) {
   <div class="set-tabs" role="tablist">${tabs.map(([k, l, ic]) => `<button type="button" class="chip" role="tab" data-tab="${k}">${icon(ic)}${l}</button>`).join('')}</div>
   <div class="set-g" id="set-b" role="tabpanel"></div>`;
   const body = $('#set-b', el);
+  let offWa = () => {};
   const paint = (anim = false) => {
     el.querySelectorAll('[data-tab]').forEach((b) => { const on = b.dataset.tab === tab; b.classList.toggle('is-on', on); b.setAttribute('aria-selected', on); });
+    offWa(); offWa = () => {};
     body.innerHTML = VIEW[tab]();
+    if (tab === 'msgs') offWa = mountWa(body);
     if (anim) stagger(body); else body.querySelectorAll('.st').forEach((x) => x.classList.remove('st'));
     if (tab === 'device') navigator.storage?.estimate?.().then((q) => { const b = $('#d-size', body); if (b && q.usage) b.textContent = `المساحة المستعملة على الجهاز: ${(q.usage / 1048576).toFixed(1)} ميجا`; }).catch(() => {});
   };
@@ -200,4 +205,5 @@ export async function render(el) {
     if (b.dataset.zdel) { const z = s.sizes[b.dataset.zdel]; const n = used.filter((d) => d.sizes?.includes(z)).length; if (n && !(await confirmBox(`تمسحي مقاس ${z}؟`, `في ${n} فستان عليهم المقاس ده. هيفضل مكتوب عليهم، بس مش هيظهر في الاختيارات وانتي بتضيفي فستان جديد.`, { ok: 'امسحي' }))) return; s.sizes.splice(b.dataset.zdel, 1); await save(); paint(); }
     if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { s.sizes = sortSizes([...s.sizes, v]); await save(); paint(); toast(`اتضاف مقاس ${v}`); } }
   });
+  return () => offWa();
 }

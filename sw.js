@@ -1,10 +1,10 @@
 // بيخلي البرنامج يفتح من غير نت، وبيجيب النسخة الجديدة لما تترفع.
 // غيّري الرقم ده مع كل نسخة جديدة عشان الأجهزة تعرف إن في تحديث.
-const CACHE = 'dresscode-app-0.9.1';
+const CACHE = 'dresscode-app-0.10.0';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/db.js', 'js/store.js', 'js/images.js', 'js/viewer.js', 'js/art.js', 'js/seed.js', 'js/publish.js', 'js/dates.js', 'js/bookings.js', 'js/bookui.js', 'js/customers.js', 'js/money.js', 'js/auth.js', 'js/lock.js', 'js/entry.js', 'js/shell.js', 'js/cloud.js', 'js/project.js', 'js/vendor/supabase.js',
-  'js/views/home.js', 'js/views/dresses.js', 'js/views/dress.js', 'js/views/site.js', 'js/views/settings.js', 'js/views/soon.js', 'js/views/bookings.js', 'js/views/booking.js', 'js/views/customers.js', 'js/views/customer.js', 'js/views/money.js', 'js/views/staff.js', 'js/views/cloud.js', 'js/views/me.js', 'js/backup.js', 'js/receipt.js', 'js/errors.js', 'js/prefs.js', 'js/remember.js', 'js/motion.js', 'js/quick.js', 'js/remove.js', 'js/update.js', 'js/sound.js',
+  'js/views/home.js', 'js/views/dresses.js', 'js/views/dress.js', 'js/views/site.js', 'js/views/settings.js', 'js/views/soon.js', 'js/views/bookings.js', 'js/views/booking.js', 'js/views/customers.js', 'js/views/customer.js', 'js/views/money.js', 'js/views/staff.js', 'js/views/cloud.js', 'js/views/me.js', 'js/backup.js', 'js/receipt.js', 'js/errors.js', 'js/prefs.js', 'js/remember.js', 'js/motion.js', 'js/quick.js', 'js/remove.js', 'js/update.js', 'js/sound.js', 'js/link.js', 'js/wa.js',
   'assets/icon-192.png', 'assets/icon-512.png', 'assets/favicon-48.png',
 ];
 

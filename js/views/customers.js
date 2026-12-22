@@ -4,6 +4,7 @@ import { flip } from '../motion.js';
 import { onChange } from '../db.js';
 import { settings, money, normalizePhone, validPhone } from '../store.js';
 import { waLink } from '../bookings.js';
+import { waOn, sendDirect } from '../wa.js';
 import { short } from '../dates.js';
 import { customerStats, segments, showPhone, initials, createCustomer, CAMPAIGN_IDEAS, fillCampaign, saveCampaign, campaigns, exportCSV } from '../customers.js';
 import { uid } from '../db.js';
@@ -175,7 +176,8 @@ export async function render(el, _p, { navigate }) {
         $$('[data-idea]', box).forEach((x) => x.classList.toggle('is-on', x === i));
       });
       const send = async (x) => {
-        window.open(waLink(x.c.phone, fillCampaign(cmp.text, x.c, SITE_URL)), '_blank', 'noopener');
+        const text = fillCampaign(cmp.text, x.c, SITE_URL);
+        if (waOn()) { if (!(await sendDirect(x.c.phone, text, x.c.name))) return; } else window.open(waLink(x.c.phone, text), '_blank', 'noopener');
         if (!cmp.sent.includes(x.c.id)) cmp.sent.push(x.c.id);
         await saveCampaign(cmp);
         step2();
@@ -183,7 +185,7 @@ export async function render(el, _p, { navigate }) {
       const step2 = () => {
         const next = reach.find((x) => !cmp.sent.includes(x.c.id));
         $('#cbar', box).style.width = `${cmp.sent.length / reach.length * 100}%`;
-        $('#cnow', box).textContent = next ? `اتبعت ${cmp.sent.length} من ${reach.length}. الواتساب بيفتح المحادثة جاهزة، دوسي إرسال وارجعي هنا.` : `خلصتي! اتبعتت لـ ${reach.length} عميلة 🤍`;
+        $('#cnow', box).textContent = next ? `اتبعت ${cmp.sent.length} من ${reach.length}. ${waOn() ? 'كل دوسة بتبعت رسالة من رقم المحل.' : 'الواتساب بيفتح المحادثة جاهزة، دوسي إرسال وارجعي هنا.'}` : `خلصتي! اتبعتت لـ ${reach.length} عميلة 🤍`;
         const nb = $('#cnext', box);
         nb.hidden = !next;
         if (next) { nb.querySelector('span').textContent = `ابعتي لـ ${next.c.name || showPhone(next.c.phone)}`; nb.onclick = () => send(next); }

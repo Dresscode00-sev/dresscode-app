@@ -1,4 +1,4 @@
-import { esc, icon, stagger, toast, modal, $, $$ } from '../ui.js';
+import { esc, icon, stagger, toast, modal, still, $, $$ } from '../ui.js';
 import { dresses, STATUSES, statusOf, settings, saveDress, money } from '../store.js';
 import { db, onChange } from '../db.js';
 import { thumb } from '../images.js';
@@ -114,6 +114,6 @@ export async function render(el) {
     state[c.dataset.g] = c.dataset.v; refresh();
   });
   let tm;
-  const off = onChange((name) => { if (name === 'dresses') { clearTimeout(tm); tm = setTimeout(async () => { await load(); if (el.isConnected) refresh(); }, 60); } });
+  const off = onChange((name) => { if (name === 'dresses') { clearTimeout(tm); tm = setTimeout(async () => { await load(); if (el.isConnected) still(() => { chips(); grid(); stagger(el); }); }, 60); } });
   return () => { clearTimeout(tm); off(); };
 }

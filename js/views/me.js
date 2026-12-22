@@ -182,6 +182,7 @@ export function restoreFlow() {
 
 // ---------- الخروج من الجهاز ----------
 async function wipeDevice() {
+  await window.dcShell?.wa?.unlink().catch(() => {}); // واتساب المحل ميفضلش مربوط على جهاز خرج منه
   if (connected()) await unlink().catch(() => {});
   await db.clearAll();
   await forgetMe();

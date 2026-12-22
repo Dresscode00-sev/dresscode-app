@@ -3,7 +3,8 @@ import { esc, icon, toast } from './ui.js';
 import { db } from './db.js';
 import { thumb } from './images.js';
 import { dressSVG } from './art.js';
-import { BSTATUS, isLate, pickupMissed, paymentsOf, summary, fillTemplate, waLink } from './bookings.js';
+import { BSTATUS, isLate, pickupMissed, paymentsOf, summary, fillTemplate } from './bookings.js';
+import { sendWA } from './wa.js';
 import { short, rel, today } from './dates.js';
 import { can } from './auth.js';
 import { validPhone, normalizePhone } from './store.js';
@@ -56,14 +57,14 @@ export function rowHTML(b, ctx, { note = '', wa = '' } = {}) {
   </article>`;
 }
 
-// زرار الواتساب: بيجهّز الرسالة ويفتح المحادثة. إنتي اللي بتدوسي إرسال
+// زرار الواتساب: بيجهّز الرسالة. لو الواتساب مربوط بتتراجع وتتبعت من هنا، وإلا المحادثة بتفتح جاهزة
 export async function openWA(key, bookingId, ctx) {
   const b = await db.get('bookings', bookingId);
   const c = ctx.customers.get(b.customerId) || await db.get('customers', b.customerId);
   if (!c?.phone || !validPhone(normalizePhone(c.phone))) { toast('رقم العميلة مش مظبوط', 'bad'); return; }
   const sum = summary(b, await paymentsOf(b.id));
   const text = await fillTemplate(key, b, c, ctx.dresses.get(b.dressId), sum);
-  window.open(waLink(c.phone, text), '_blank', 'noopener');
+  await sendWA(c.phone, text, c.name);
 }
 
 export const relTag = (s) => `<span class="rel">${rel(s)}</span>`;

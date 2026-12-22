@@ -1,5 +1,6 @@
 // حجز واحد: عمل حجز جديد، تعديله، وكل اللي بيحصل بعد كده (تسليم، رجوع وفحص، فلوس، واتساب).
 import { sound } from '../sound.js';
+import { waOn, sendDirect } from '../wa.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
 import { db, uid } from '../db.js';
 import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
@@ -447,12 +448,15 @@ async function detail(el, b0, q, navigate) {
     await modal(`<h3 class="modal__t">${icon('wa')} ${TEMPLATE_LABELS[key]}</h3>
       <p class="modal__p">لـ ${esc(cur.c.name)} · <span class="in--ltr">0${esc(cur.c.phone.replace(/^20/, ''))}</span></p>
       <textarea class="in wa-text wa-box" id="wa-t" rows="9">${esc(text)}</textarea>
-      <div class="modal__acts" style="margin-top:14px"><a class="btn btn--wa" id="wa-go" target="_blank" rel="noopener">${icon('wa')}افتحي الواتساب</a><button class="btn btn--ghost" data-no>اقفلي</button></div>`,
+      <div class="modal__acts" style="margin-top:14px"><a class="btn btn--wa" id="wa-go" target="_blank" rel="noopener">${icon('wa')}${waOn() ? 'ابعتي' : 'افتحي الواتساب'}</a><button class="btn btn--ghost" data-no>اقفلي</button></div>`,
     (box, done) => {
       const go = $('#wa-go', box), t = $('#wa-t', box);
       const upd = () => { go.href = waLink(cur.c.phone, t.value); };
       upd(); t.addEventListener('input', upd);
-      go.addEventListener('click', () => setTimeout(() => done(true), 300));
+      go.addEventListener('click', (e) => {
+        if (!waOn()) { setTimeout(() => done(true), 300); return; }
+        e.preventDefault(); sendDirect(cur.c.phone, t.value, cur.c.name).then((ok) => ok && done(true));
+      });
       $('[data-no]', box).onclick = () => done(false);
     });
   }
