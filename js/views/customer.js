@@ -102,6 +102,7 @@ export async function render(el, params, { navigate }) {
           <span class="lbl hint" style="display:block;margin:12px 0 6px">تاجات</span>
           <div class="chips" id="tags">${[...new Set([...TAG_SUGGEST, ...c.tags])].map((t) => `<button type="button" class="chip${c.tags.includes(t) ? ' is-on' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}<button type="button" class="chip" id="tag-new">+ تاج</button></div>
           <label class="toggle" style="margin-top:14px"><span><b>مش عايزة عروض</b><small>مش هتظهر في حملات الواتساب</small></span><span class="sw"><input type="checkbox" id="c-no"${c.noOffers ? ' checked' : ''}><i></i></span></label>
+          <label class="toggle" style="margin-top:8px"><span><b>من غير رسايل لوحدها</b><small>لا تأكيد ولا تذكير غير اللي تبعتيه بإيدك</small></span><span class="sw"><input type="checkbox" id="c-na"${c.noAuto ? ' checked' : ''}><i></i></span></label>
           <p class="hint" id="c-saved" style="margin:10px 0 0;min-height:1.4em"></p>
         </section>
 
@@ -136,6 +137,7 @@ export async function render(el, params, { navigate }) {
   });
   el.addEventListener('change', async (e) => {
     if (e.target.id === 'c-no') { c.noOffers = e.target.checked; save(c.noOffers ? 'وقف العروض' : 'رجوع العروض'); }
+    if (e.target.id === 'c-na') { c.noAuto = e.target.checked; save(c.noAuto ? 'وقف الرسايل التلقائية' : 'رجوع الرسايل التلقائية'); }
     const side = e.target.dataset.up;
     if (side && e.target.files[0]) {
       try { await saveIdCard(c, side, e.target.files[0]); shown.add(side); toast(enabled() ? 'صورة البطاقة اتحفظت متشفرة' : 'صورة البطاقة اتحفظت على الجهاز'); }
@@ -165,7 +167,7 @@ export async function render(el, params, { navigate }) {
     if (del && await confirmBox('تمسحي صورة البطاقة؟', 'الصورة هتتمسح من الجهاز ومش هترجع.', { ok: 'امسحي' })) { await deleteIdCard(cards.find((y) => y.id === del.dataset.del), c); return; }
     const w = e.target.closest('[data-wa]');
     if (w) { openWA(w.dataset.wa, w.dataset.b, ctx); return; }
-    if (e.target.closest('#c-del') && await confirmBox(`تمسحي ${c.name}؟`, 'هتتمسح هي وصور البطاقة بتاعتها من البرنامج.', { ok: 'امسحي' })) {
+    if (e.target.closest('#c-del') && await confirmBox(`تمسحي ${c.name}؟`, 'هتتمسح هي وصور البطاقة بتاعتها، ومن قايمة الانتظار وطلبات الموقع كمان.', { ok: 'امسحي' })) {
       try { await deleteCustomer(c); toast('العميلة اتمسحت'); navigate('customers'); } catch (err) { toast(err.message, 'bad', 4000); }
     }
   });

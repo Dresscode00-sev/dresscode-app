@@ -92,15 +92,16 @@ export function receivables(bs, pays) {
   return { due, debts, dueTotal: due.reduce((t, x) => t + x.amount, 0), debtTotal: debts.reduce((t, x) => t + x.amount, 0) };
 }
 
-export async function addManual({ kind, amount, method, category = '', note = '', day }) {
+export async function addManual({ kind, amount, method, category = '', note = '', day, dress = null }) {
   must(kind === 'expense' ? 'money.expense' : 'money.withdraw');
   amount = Number(amount) || 0;
   if (amount <= 0) throw new Error('اكتبي المبلغ');
   // لو اختارتي يوم قديم، الحركة بتتسجل في اليوم ده (الضهر)
   const at = day && day !== today() ? new Date(day + 'T12:00:00').getTime() : Date.now();
   const p = { id: uid(), kind, amount, method, category, note, at, by: user()?.name || 'الأدمن', byId: user()?.id || null, manual: true };
+  if (kind === 'expense' && dress) { p.dressId = dress.id; p.dressCode = dress.code; }
   await db.put('payments', p);
-  await log('money', p.id, `${KIND[kind].label}${category ? ` (${category})` : ''} ${money(amount)}${note ? ` · ${note}` : ''}`);
+  await log('money', p.id, `${KIND[kind].label}${category ? ` (${category})` : ''} ${money(amount)}${p.dressCode ? ` · ${p.dressCode}` : ''}${note ? ` · ${note}` : ''}`);
   return p;
 }
 export async function deleteManual(p) {
@@ -118,6 +119,7 @@ export async function saveCount({ method, expected, counted, note }) {
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));
+  if (rec.diff) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
   await log('money', rec.id, `عدّ ${method}: المفروض ${money(expected)}، اتعدّ ${money(counted)}${rec.diff ? `، فرق ${money(rec.diff)}` : ''}`);
   return rec;
 }

@@ -78,11 +78,12 @@ export function initSound() {
     if (e.target.closest?.('[data-k]') && e.target.closest('.pad')) sound('key');
   }, true);
   document.addEventListener('change', (e) => { if (e.target.type === 'checkbox') sound(e.target.checked ? 'on' : 'off'); }, true);
-  // رسالة الغلط تحت خانات الدخول والرقم السري والنوافذ
+  // رسالة الغلط تحت خانات الدخول والرقم السري والنوافذ. التنبيه اللي بيتغير وإنتي بتكتبي (رقم الموبايل) ساكت
+  let typed = -1e9; document.addEventListener('input', () => { typed = performance.now(); }, true);
   new MutationObserver((ms) => {
     for (const m of ms) {
       const n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (n?.matches?.('.glass__err, .hint.bad[id], .lock__msg.is-bad') && n.textContent.trim()) { sound('bad'); return; }
+      if (n?.matches?.('.glass__err, .hint.bad[id], .lock__msg.is-bad') && n.textContent.trim() && !(n.matches('.hint') && performance.now() - typed < 150)) { sound('bad'); return; }
     }
   }).observe(document.body, { subtree: true, childList: true, characterData: true });
 }

@@ -3,7 +3,10 @@ import { onChange } from '../db.js';
 import { allBookings, isActive, isLate, pickupMissed, blockEnd, effectiveReturn, BSTATUS, syncAll } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, monthGrid, monthName, WEEK, fmt, rel, parse, iso } from '../dates.js';
-import { normalizePhone } from '../store.js';
+import { normalizePhone, feat } from '../store.js';
+import { openWaits, canWait } from '../waits.js';
+import { waitCard, waitClick } from '../waitui.js';
+import { dressThumb } from '../bookui.js';
 import { can } from '../auth.js';
 
 export const title = 'الحجوزات';
@@ -16,7 +19,9 @@ export async function render(el, _p, { navigate }) {
     y: now.getFullYear(), m: now.getMonth(), day: today(),
     dress: '', text: '', status: 'active',
   };
-  let list = [], ctx;
+  const wOn = feat().wait && canWait();
+  if (state.v === 'wait' && !wOn) state.v = 'today';
+  let list = [], ctx, waits = [];
 
   el.innerHTML = `
   <div class="head">
@@ -27,6 +32,7 @@ export async function render(el, _p, { navigate }) {
     <button data-v="today" role="tab">${icon('clock')}النهارده</button>
     <button data-v="cal" role="tab">${icon('calendar')}التقويم</button>
     <button data-v="all" role="tab">${icon('search')}الكل</button>
+    ${wOn ? `<button data-v="wait" role="tab">${icon('bell')}الانتظار<b class="nb nb--in" id="wt-n" hidden></b></button>` : ''}
   </div></div>
   <div id="body"></div>`;
 
@@ -63,6 +69,10 @@ export async function render(el, _p, { navigate }) {
       ${sec('الجاي في أسبوعين', soon, (b) => ({ note: `استلام ${rel(b.pickup)}`, wa: 'pickup' }))}
     </div>`;
   }
+
+  // ---------- الانتظار ----------
+  const waitView = () => (waits.length ? `<div class="rqs">${waits.map((x) => { const d = ctx.dresses.get(x.w.dressId); return waitCard(x, { img: d ? dressThumb(d, ctx) : '', gone: !d }); }).join('')}</div>`
+    : `<div class="card empty st">${icon('clock')}<p>مفيش حد مستني. وإنتي بتعملي حجز، لو الفستان محجوز في اليوم ده دوسي عليه وسجّلي العميلة هنا.</p></div>`);
 
   // ---------- التقويم ----------
   function calView() {
@@ -133,12 +143,13 @@ export async function render(el, _p, { navigate }) {
   }
 
   async function paint({ load = true, calm = false } = {}) {
-    if (load) { await syncAll(); [list, ctx] = await Promise.all([allBookings(), loadCtx()]); }
+    if (load) { await syncAll(); [list, ctx] = await Promise.all([allBookings(), loadCtx()]); waits = wOn ? await openWaits() : []; }
+    const wn = $('#wt-n', el), wf = waits.filter((x) => x.free && x.w.st === 'wait').length; if (wn) { wn.hidden = !wf; wn.textContent = wf; }
     const act = list.filter(isActive).length;
     $('#sub', el).textContent = act ? `${act} حجز شغال · ${list.filter(isLate).length ? list.filter(isLate).length + ' متأخر' : 'مفيش متأخرين'}` : 'لسه مفيش حجوزات شغالة';
     paintSeg();
     const body = $('#body', el);
-    body.innerHTML = state.v === 'cal' ? calView() : state.v === 'all' ? allView() : todayView();
+    body.innerHTML = state.v === 'cal' ? calView() : state.v === 'all' ? allView() : state.v === 'wait' ? waitView() : todayView();
     const enter = () => { stagger(body); body.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n)); };
     if (calm) still(enter); else enter();
   }
@@ -147,6 +158,7 @@ export async function render(el, _p, { navigate }) {
     const v = e.target.closest('#views button');
     if (v) { state.v = v.dataset.v; history.replaceState(null, '', `#/bookings?v=${state.v}`); paint({ load: false }); return; }
     const w = e.target.closest('[data-wa]');
+    if (await waitClick(e)) return;
     if (w) { openWA(w.dataset.wa, w.dataset.b, ctx); return; }
     const c = e.target.closest('[data-cal]');
     if (c) {
@@ -196,6 +208,6 @@ export async function render(el, _p, { navigate }) {
   await paint();
   // لو حاجة اتغيرت (من تاب تاني مثلاً) نعيد الرسم مرة واحدة بعد ما التغييرات تخلص
   let tm;
-  const off = onChange((name) => { if (['bookings', 'payments', 'customers'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint({ calm: true }), 250); } });
+  const off = onChange((name) => { if (['bookings', 'payments', 'customers', 'waits'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint({ calm: true }), 250); } });
   return () => { clearTimeout(tm); off(); };
 }

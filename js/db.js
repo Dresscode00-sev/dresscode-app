@@ -2,15 +2,17 @@
 // المزامنة مع السحابة فوق الطبقة دي: كل تعديل بيتسجل في outbox، وcloud.js بيرفعه وبيجيب تعديلات الأجهزة التانية.
 
 const NAME = 'dresscode';
-const VERSION = 4;
+const VERSION = 5;
 // idcards: صور البطايق لوحدها، عشان متتقريش مع أي حاجة تانية ومتطلعش على الموقع أبداً
-export const STORES = ['dresses', 'photos', 'customers', 'bookings', 'payments', 'log', 'meta', 'idcards'];
+export const STORES = ['dresses', 'photos', 'customers', 'bookings', 'payments', 'log', 'meta', 'idcards', 'tasks', 'accessories', 'requests', 'msgs', 'waits'];
+// الأنواع اللي اتضافت بعد 0.10: الجهاز اللي كان على نسخة أقدم بيجيبها من السحابة مرة من الأول (cloud.js)
+export const NEW_STORES = ['tasks', 'accessories', 'requests', 'msgs', 'waits'];
 // outbox: التعديلات اللي لسه مترفعتش على السحابة (بتفضل هنا لحد ما النت يرجع)
 const ALL_STORES = [...STORES, 'outbox'];
 // حاجات تخص الجهاز ده بس ومبتترفعش
-export const LOCAL_META = new Set(['pinFails', 'seeded', 'sizesV2', 'cloud', 'solo']);
+export const LOCAL_META = new Set(['pinFails', 'seeded', 'sizesV2', 'cloud', 'solo', 'autoBackup', 'push']);
 // الفهارس: بتخلي البحث سريع. لو اتضاف فهرس جديد بيتعمل لوحده على الأجهزة القديمة من غير ما البيانات تضيع
-const INDEXES = { photos: ['dressId'], bookings: ['dressId', 'customerId'], payments: ['bookingId', 'customerId'], customers: ['phone'], idcards: ['customerId'] };
+const INDEXES = { photos: ['dressId'], bookings: ['dressId', 'customerId'], payments: ['bookingId', 'customerId'], customers: ['phone'], idcards: ['customerId'], tasks: ['bookingId'] };
 
 let dbp;
 function open() {
@@ -24,8 +26,11 @@ function open() {
         for (const ix of INDEXES[s] || []) if (!os.indexNames.contains(ix)) os.createIndex(ix, ix);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    // تاب تاني فاتح بنسخة أحدث: بنسيبله القاعدة، والتاب ده بيفتح من الأول
+    req.onsuccess = () => { req.result.onversionchange = () => { req.result.close(); location.reload(); }; resolve(req.result); };
     req.onerror = () => reject(req.error);
+    // تاب قديم لسه فاتح وماسك القاعدة
+    req.onblocked = () => { const p = document.createElement('p'); p.className = 'dbwait'; p.textContent = 'البرنامج مفتوح في مكان تاني على نفس الجهاز. اقفليه عشان التحديث يكمل.'; document.body.append(p); };
   });
   return dbp;
 }

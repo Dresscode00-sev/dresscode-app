@@ -13,11 +13,12 @@ import { sound } from '../sound.js';
 import { waCard, mountWa } from '../wa.js';
 import { remembered, savedEmail, remember, toUser } from '../remember.js';
 import { forgetMe } from '../auth.js';
+import { ctlView, mountCtl } from '../control.js';
 
 export const title = 'الإعدادات';
 
 const TABS = [
-  ['look', 'المظهر', 'eye'], ['shop', 'المحل والعملة', 'cash', 1], ['dresses', 'الفساتين', 'dress', 1],
+  ['ctl', 'التحكم', 'sliders'], ['look', 'المظهر', 'eye'], ['shop', 'المحل والعملة', 'cash', 1], ['dresses', 'الفساتين', 'dress', 1],
   ['booking', 'الحجز والعقد', 'calendar', 1], ['msgs', 'رسايل الواتساب', 'wa', 1], ['device', 'الجهاز والبيانات', 'desktop'],
 ];
 const CURRENCIES = [['ج.م', 'جنيه مصري'], ['ر.س', 'ريال سعودي'], ['د.إ', 'درهم إماراتي'], ['د.ك', 'دينار كويتي'], ['ر.ق', 'ريال قطري'], ['د.ب', 'دينار بحريني'], ['ر.ع', 'ريال عماني'], ['د.أ', 'دينار أردني'], ['د.ل', 'دينار ليبي'], ['د.ع', 'دينار عراقي'], ['$', 'دولار'], ['€', 'يورو']];
@@ -35,8 +36,10 @@ export async function render(el) {
   const tabs = TABS.filter((t) => !t[3] || full);
   const ask = new URLSearchParams(location.hash.split('?')[1] || '').get('t');
   let tab = tabs.some(([k]) => k === ask) ? ask : 'look';
+  if (ask === 'ctl') tab = 'ctl';
 
   const VIEW = {
+    ctl: () => ctlView(s, full),
     look() {
       const p = P.get();
       return `
@@ -117,7 +120,7 @@ export async function render(el) {
       ${waCard()}
       <section class="card st stack" style="gap:12px;grid-column:1/-1">
         <h2 class="sec" style="margin:0">${icon('wa')}رسايل الواتساب</h2>
-        <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
+        <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {ميعاد_البروفة} {الإكسسوارات} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} ${s.templates[k] !== DEFAULT_TEMPLATES[k] ? `<button type="button" class="hint" data-treset="${k}" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</label><textarea class="in wa-box" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
       </section>`,
     device: () => `
@@ -156,6 +159,7 @@ export async function render(el) {
     offWa(); offWa = () => {};
     body.innerHTML = VIEW[tab]();
     if (tab === 'msgs') offWa = mountWa(body);
+    if (tab === 'ctl') offWa = mountCtl(body, s, full, cloudInfo()?.shopName || web.brand.name);
     if (anim) stagger(body); else body.querySelectorAll('.st').forEach((x) => x.classList.remove('st'));
     if (tab === 'device') navigator.storage?.estimate?.().then((q) => { const b = $('#d-size', body); if (b && q.usage) b.textContent = `المساحة المستعملة على الجهاز: ${(q.usage / 1048576).toFixed(1)} ميجا`; }).catch(() => {});
   };

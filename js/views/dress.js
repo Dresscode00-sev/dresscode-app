@@ -7,7 +7,14 @@ import { can } from '../auth.js';
 import { removeDress } from '../remove.js';
 import { shake, celebrate } from '../motion.js';
 import { loadCtx, dressThumb } from '../bookui.js';
-import { statusOf, trashed, money } from '../store.js';
+import { statusOf, trashed, money, feat } from '../store.js';
+import { labelsModal } from '../qr.js';
+import { sortTasks } from '../tasks.js';
+import { taskHTML, taskModal, taskClick } from '../taskui.js';
+import { canTask } from '../tasks.js';
+import { onChange } from '../db.js';
+import { openWaits, canWait } from '../waits.js';
+import { waitCard, waitClick, waitModal } from '../waitui.js';
 
 export let title = 'فستان';
 
@@ -41,8 +48,12 @@ export async function render(el, params, { navigate }) {
         <p>${esc([d.name, d.type, d.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : '', d.color].filter(Boolean).join(' · '))}</p>
         ${d.rentPrice ? `<b class="dhero__p">${money(d.rentPrice, s.currency)}</b>` : ''}</div>
       <div class="dhero__a">${can('booking.create') && d.status !== 'sold' ? `<a class="btn btn--gold" href="#/booking/new?dress=${d.id}">${icon('calendar')}احجزي الفستان</a>` : ''}
+        ${feat().qr ? `<button type="button" class="btn btn--ghost" id="qr">${icon('qr')}كود الفستان</button>` : ''}
+        ${feat().fit && canTask() && d.status !== 'sold' ? `<button type="button" class="btn btn--ghost" id="fix">${icon('scissors')}محتاج تصليح</button>` : ''}
+        ${can('money.expense') && d.status !== 'sold' ? `<a class="btn btn--ghost" href="#/money?exp=${d.id}">${icon('cash')}سجّلي مصروف عليه</a>` : ''}
         ${can('dress.delete') ? `<button type="button" class="btn btn--line-bad" id="del">${icon('trash')}امسحي الفستان</button>` : ''}</div></section>`}
 
+  <div id="dtk"></div>
   <div class="form">
     <div class="stack">
       <section class="card st">
@@ -83,6 +94,7 @@ export async function render(el, params, { navigate }) {
         <h2 class="sec">${icon('calendar')}الحجوزات</h2>
         <div class="earn" id="dbk-e" hidden></div>
         <div class="rows" id="dbk-l"><p class="hint">بحمّل…</p></div>
+        <div id="dwt"></div>
       </section>`}
 
       <section class="card st">
@@ -128,6 +140,25 @@ export async function render(el, params, { navigate }) {
     $('.head, .dhero', el).insertAdjacentHTML('afterend', `<div class="callout st" style="margin-bottom:16px"><span>${icon('eye')}</span><div><b>بتتفرجي بس.</b> ${canStatus ? 'تقدري تغيّري حالة الفستان وتحفظي.' : 'تعديل الفستان محتاج صلاحية من صاحبة المحل.'}</div></div>`);
     if (!canStatus) $('#save', el).remove();
   }
+
+  // تصليحات الفستان نفسه (من غير حجز)
+  async function fixes() {
+    const box = $('#dtk', el); if (!box || isNew) return;
+    const l = sortTasks((await db.all('tasks')).filter((t) => t.dressId === d.id && !t.bookingId && !t.done));
+    box.innerHTML = l.length ? `<section class="card" style="margin-bottom:16px"><h2 class="sec">${icon('scissors')}تصليحات مفتوحة</h2><div class="tks">${l.map((t) => taskHTML(t)).join('')}</div></section>` : '';
+  }
+  fixes(); const offT = onChange((n) => { if (n === 'tasks' && el.isConnected) fixes(); });
+  // مين مستنية الفستان ده
+  const waits = async () => {
+    const box = $('#dwt', el); if (!box || !feat().wait || !canWait() || d.status === 'sold') return;
+    const l = (await openWaits()).filter((x) => x.w.dressId === d.id);
+    box.innerHTML = `${l.length ? `<h3 class="sec" style="font-size:15px;margin:16px 0 8px">${icon('clock')}في الانتظار <small>${l.length}</small></h3><div class="rqs">${l.map((x) => waitCard(x)).join('')}</div>` : ''}<button type="button" class="btn btn--ghost btn--sm" id="wt-add" style="margin-top:12px">${icon('plus')}ضيفي للانتظار</button>`;
+  };
+  waits(); const offW = onChange((n) => { if ((n === 'waits' || n === 'bookings') && el.isConnected) waits(); });
+  $('#dwt', el)?.addEventListener('click', async (e) => { if (e.target.closest('#wt-add')) await waitModal(d); else await waitClick(e); });
+  $('#dtk', el)?.addEventListener('click', taskClick);
+  $('#qr', el)?.addEventListener('click', () => labelsModal([d.id]));
+  $('#fix', el)?.addEventListener('click', () => taskModal('alt', { dress: d }));
 
   const setDirty = () => { dirty = true; $('#save', el)?.classList.add('is-ready'); $('#msg', el).innerHTML = '<span class="dirty-dot"></span>في تعديلات لسه متحفظتش'; };
 
@@ -195,10 +226,10 @@ export async function render(el, params, { navigate }) {
       if (can('money.view')) {
         const e = (await dressEarnings()).get(d.id), cur = (await st()).currency, eb = $('#dbk-e', el);
         if (e && eb) {
-          const cost = Number(d.cost) || 0, showCost = can('dress.cost') && cost > 0, net = e.income - cost;
+          const cost = Number(d.cost) || 0, showCost = can('dress.cost') && cost > 0, gain = e.income - e.spent, net = gain - cost;
           eb.hidden = false;
-          eb.innerHTML = `<div><span>اتأجر</span><b>${e.rentals} مرة</b></div><div><span>دخّل</span><b>${mn(e.income, cur)}</b></div>${showCost ? `<div class="${net >= 0 ? 'is-ok' : 'is-bad'}"><span>${net >= 0 ? 'ربح بعد تمن الشرا' : 'لسه فاضل يجيب تمنه'}</span><b>${mn(Math.abs(net), cur)}</b></div>
-          <i class="earn__bar" style="--p:${Math.min(100, Math.round((e.income / cost) * 100))}%" title="جاب ${Math.round((e.income / cost) * 100)}% من تمنه"></i>` : ''}`;
+          eb.innerHTML = `<div><span>اتأجر</span><b>${e.rentals} مرة</b></div><div><span>دخّل</span><b>${mn(e.income, cur)}</b></div>${e.spent ? `<div><span>مصاريفه</span><b>${mn(e.spent, cur)}</b></div>` : ''}${showCost ? `<div class="${net >= 0 ? 'is-ok' : 'is-bad'}"><span>${net >= 0 ? 'ربح بعد تمن الشرا' : 'لسه فاضل يجيب تمنه'}</span><b>${mn(Math.abs(net), cur)}</b></div>
+          <i class="earn__bar" style="--p:${Math.max(0, Math.min(100, Math.round((gain / cost) * 100)))}%" title="جاب ${Math.max(0, Math.round((gain / cost) * 100))}% من تمنه"></i>` : ''}`;
         }
       }
       const ctx = await loadCtx();
@@ -328,7 +359,7 @@ export async function render(el, params, { navigate }) {
   const warn = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
   addEventListener('beforeunload', warn);
   return async () => {
-    removeEventListener('beforeunload', warn);
+    removeEventListener('beforeunload', warn); offW();
     // صور اتضافت لفستان جديد واتقفل من غير حفظ: متفضلش متعلقة
     if (!saved && isNew) for (const id of addedNow) await db.del('photos', id);
   };

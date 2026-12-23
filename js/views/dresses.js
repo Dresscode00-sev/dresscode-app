@@ -1,3 +1,5 @@
+import { labelsModal } from '../qr.js';
+import { feat } from '../store.js';
 import { esc, icon, stagger, toast, modal, still, $, $$ } from '../ui.js';
 import { dresses, STATUSES, statusOf, settings, saveDress, money } from '../store.js';
 import { db, onChange } from '../db.js';
@@ -30,7 +32,7 @@ export async function render(el) {
   el.innerHTML = `
   <div class="head">
     <div><h1>الفساتين</h1><p id="cnt">&nbsp;</p></div>
-    ${can('dress.edit') ? `<div class="head__acts"><a class="btn btn--gold" href="#/dress/new">${icon('plus')}فستان جديد</a></div>` : ''}
+    <div class="head__acts">${feat().acc ? `<a class="btn btn--ghost" href="#/accessories">${icon('crown')}الإكسسوارات</a>` : ''}${feat().qr ? `<button type="button" class="btn btn--ghost" id="lbs">${icon('qr')}ليبلات</button>` : ''}${can('dress.edit') ? `<a class="btn btn--ghost" href="#/bulk">${icon('image')}صور كتير</a><a class="btn btn--gold" href="#/dress/new">${icon('plus')}فستان جديد</a>` : ''}</div>
   </div>
   <div id="smp"></div>
   <div class="tools">
@@ -91,12 +93,14 @@ export async function render(el) {
       <div class="acts-l">
         ${canBook && d.status !== 'sold' ? `<button type="button" data-r="book">${icon('calendar')}احجزي الفستان</button>` : ''}
         <button type="button" data-r="open">${icon('dress')}${can('dress.edit') ? 'افتحي وعدّلي' : 'افتحي الفستان'}</button>
+        ${feat().qr ? `<button type="button" data-r="qr">${icon('qr')}كود QR</button>` : ''}
         ${canDel ? `<button type="button" class="is-bad" data-r="del">${icon('trash')}امسحي الفستان</button>` : ''}
       </div>`,
     (box, done) => box.querySelectorAll('[data-r]').forEach((b) => { b.onclick = () => done(b.dataset.r); }));
     if (!r) return;
     if (r === 'book') location.hash = `#/booking/new?dress=${d.id}`;
     if (r === 'open') location.hash = `#/dress/${d.id}`;
+    if (r === 'qr') { setTimeout(() => labelsModal([d.id]), 220); return; }
     if (r === 'del') await removeDress(d);
     if (r.startsWith('st:') && r.slice(3) !== d.status) { d.status = r.slice(3); await saveDress(d); toast(`${d.code}: ${statusOf(d.status).label}`); }
   }
@@ -106,6 +110,7 @@ export async function render(el) {
   $('#sort', el).addEventListener('change', (e) => { state.sort = e.target.value; sessionStorage.setItem('dc.dsort', state.sort); flip($('#grid', el), grid); });
   el.addEventListener('click', (e) => {
     const m = e.target.closest('[data-m]'); if (m) { menu(m.dataset.m); return; }
+    if (e.target.closest('#lbs')) { labelsModal(); return; }
     if (e.target.closest('#smp-x')) { removeSamples(all.filter((d) => d.sample)); return; }
     if (e.target.closest('#clr')) { Object.assign(state, { text: '', type: '', status: '' }); $('#q', el).value = ''; refresh(); return; }
     // الصورة نفسها بتكبر وتبقى صورة الفستان في صفحته

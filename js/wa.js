@@ -15,10 +15,22 @@ export const linkWa = async () => set(await sh.link());
 export const unlinkWa = async () => set(await sh.unlink());
 export const clearWa = async () => set(await sh.clear());
 
+// ---------- الطابور بميعاد (للرسايل اللي بتتبعت لوحدها): محتاج نسخة الويندوز 1.4 ----------
+export const canQueue = () => !!sh?.results;
+export const queueMsg = (o) => sh.send(o);
+export const dropMsgs = (ids) => sh.drop(ids);
+export const waIds = async () => (await sh.state()).ids || [];
+// النتايج بتفضل محفوظة في البرنامج لحد ما الصفحة تسجلها (ممكن تتبعت والصفحة لسه بتفتح)
+export function onWaResult(fn) {
+  let run = Promise.resolve();
+  const pull = () => { run = run.then(async () => { const l = await sh.results(); for (const r of l) await fn(r); if (l.length) await sh.ack(l.map((r) => r.id)); }).catch(() => {}); };
+  sh.onEvent((e) => { if (e.id) pull(); }); pull();
+}
+
 export function initWa() {
   if (!sh) return;
   sh.onStatus(set);
-  sh.onEvent((e) => toast(e.ok ? `الرسالة اتبعتت لـ ${e.label || 'العميلة'}` : `${e.label ? e.label + ': ' : ''}${e.error}`, e.ok ? 'ok' : 'bad', e.ok ? 2600 : 5000));
+  sh.onEvent((e) => (e.id && (e.ok || e.expired)) || toast(e.ok ? `الرسالة اتبعتت لـ ${e.label || 'العميلة'}` : `${e.label ? e.label + ': ' : ''}${e.error}`, e.ok ? 'ok' : 'bad', e.ok ? 2600 : 5000));
   sh.state().then(set).catch(() => {});
 }
 // بترجع true لو الرسالة دخلت الطابور
@@ -30,12 +42,12 @@ export async function sendDirect(phone, text, label) {
 }
 // رسالة لعميلة واحدة: بتتراجع الأول وبعدها تتبعت
 export async function sendWA(phone, text, name = '') {
-  if (!waOn()) { window.open(waLink(phone, text), '_blank', 'noopener'); return; }
+  if (!waOn()) { window.open(waLink(phone, text), '_blank', 'noopener'); return true; }
   const t = await modal(`<h3 class="modal__t">${icon('wa')} رسالة لـ ${esc(name || 'العميلة')}</h3>
     <textarea class="in wa-text wa-box" id="wa-t" rows="9">${esc(text)}</textarea>
     <div class="modal__acts" style="margin-top:14px"><button class="btn btn--wa" data-ok>${icon('wa')}ابعتي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
   (box, done) => { $('[data-ok]', box).onclick = () => done($('#wa-t', box).value.trim()); $('[data-no]', box).onclick = () => done(null); });
-  if (t) await sendDirect(phone, t, name);
+  return t ? sendDirect(phone, t, name) : false;
 }
 
 // ---------- كارت الربط في الإعدادات ----------

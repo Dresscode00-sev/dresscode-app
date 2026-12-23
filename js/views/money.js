@@ -7,6 +7,7 @@ import { rel, today, iso } from '../dates.js';
 import { can, enabled, isOwner, user } from '../auth.js';
 import { dressEarnings } from '../bookings.js';
 import { db } from '../db.js';
+import { nextInst } from '../payplan.js';
 import { KIND, MANUAL, EXPENSE_CATS, periods, ledger, periodTotals, balances, receivables, addManual, deleteManual, saveCount, drawerCounts, stockValue } from '../money.js';
 
 export const title = 'الفلوس';
@@ -25,6 +26,7 @@ export async function render(el) {
   <div class="head">
     <div><h1>الفلوس</h1><p>${can('money.view') ? 'الدخل لوحده، والتأمينات لوحدها، وكل حركة ليها أصل.' : 'سجّلي المصاريف والسحب وعدّ الدرج.'}</p></div>
     <div class="head__acts">
+      ${can('money.view') ? `<a class="btn btn--ghost" href="#/report">${icon('chart')}تقرير الفساتين</a>` : ''}
       ${can('money.count') ? `<button class="btn btn--ghost" id="box">${icon('cash')}عدّي الدرج</button>` : ''}
       ${can('money.withdraw') ? `<button class="btn btn--ghost" id="wd">${icon('upload')}سحب أو إيداع</button>` : ''}
       ${can('money.expense') ? `<button class="btn btn--gold" id="exp">${icon('plus')}مصروف</button>` : ''}
@@ -40,7 +42,7 @@ export async function render(el) {
     tops = null;
     if (can('money.view')) {
       const e = await dressEarnings(), ds = await db.all('dresses');
-      tops = ds.map((d) => ({ d, ...(e.get(d.id) || { income: 0, rentals: 0, last: null }) })).filter((x) => x.d.status !== 'sold' || x.income);
+      tops = ds.map((d) => ({ d, ...(e.get(d.id) || { income: 0, rentals: 0, last: null, spent: 0 }) })).filter((x) => x.d.status !== 'sold' || x.income);
     }
   }
   let tops = null, topSort = 'income';
@@ -49,6 +51,7 @@ export async function render(el) {
     const b = p.bookingId && L.bookings.get(p.bookingId);
     const c = L.customers.get(p.customerId || b?.customerId);
     if (b) return `<a href="#/booking/${b.id}">حجز ${b.no} · ${esc(b.dressCode)}</a>${c ? ` · <a href="#/customer/${c.id}">${esc(c.name)}</a>` : ''}`;
+    if (p.dressId) return `<a href="#/dress/${esc(p.dressId)}">${esc(p.dressCode)}</a>${p.note ? ` · ${esc(p.note)}` : ''}`;
     return esc([p.category, p.note].filter(Boolean).join(' · ') || '');
   };
 
@@ -64,7 +67,7 @@ export async function render(el) {
       <h2 class="sec">${icon('clock')}اللي سجلتيه النهارده <small>${mine.length + myCounts.length}</small></h2>
       ${mine.length || myCounts.length ? `<div class="ledger">${mine.map((p) => { const k = KIND[p.kind];
         return `<div class="lrow st lrow--${k.group}"><span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : 'cash')}</span>
-          <div class="lrow__b"><b>${esc(k.label)}${p.category ? ` · ${esc(p.category)}` : ''}</b><small>${esc(p.note || '')}</small></div>
+          <div class="lrow__b"><b>${esc(k.label)}${p.category ? ` · ${esc(p.category)}` : ''}</b><small>${esc([p.dressCode, p.note].filter(Boolean).join(' · '))}</small></div>
           <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${new Date(p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
           <button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button></div>`; }).join('')}
         ${myCounts.map((c) => `<div class="lrow st"><span class="lrow__ic">${icon('check')}</span><div class="lrow__b"><b>عدّ ${esc(c.method)}</b><small>${esc(c.note || '')}</small></div><div class="lrow__e"><b>${m(c.counted)}</b><small>${new Date(c.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</small></div></div>`).join('')}</div>`
@@ -79,6 +82,7 @@ export async function render(el) {
     const T = periodTotals(L.pays, per.from, per.to);
     const B = balances(L.pays, s.methods);
     const R = receivables(L.bs, L.pays);
+    const lateInst = s.feat.plan ? R.due.reduce((x, { b, amount }) => { const n = nextInst(b, amount, today()); return x + (n?.late ? n.amount : 0); }, 0) : 0;
     const lastCash = counts.find((x) => x.method === s.methods[0]);
     const rows = T.list.filter((p) => !state.g || KIND[p.kind]?.group === state.g);
     const dayName = (t) => new Date(t).toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -111,6 +115,7 @@ export async function render(el) {
         <h2 class="sec">${icon('calendar')}فلوس جاية</h2>
         <div class="wallets">
           <div class="wallet"><span>باقي حجوزات شغالة</span><b>${m(R.dueTotal)}</b><small>${R.due.length} حجز</small></div>
+          ${lateInst ? `<div class="wallet"><span>أقساط فات ميعادها</span><b class="neg">${m(lateInst)}</b><small>من الباقي اللي فوق</small></div>` : ''}
           <div class="wallet"><span>تعويضات على العملاء</span><b class="${R.debtTotal ? 'neg' : ''}">${m(R.debtTotal)}</b><small>${R.debts.length ? `<a href="#/customers?s=owe">${R.debts.length} عميلة</a>` : 'مفيش'}</small></div>
         </div>
         ${R.due.length ? `<div class="plist" style="margin-top:12px">${R.due.slice(0, 6).map(({ b, amount }) => `<div class="prow"><span class="prow__k"><a href="#/booking/${b.id}">حجز ${b.no} · ${esc(b.dressCode)}</a></span><span class="hint">${esc(L.customers.get(b.customerId)?.name || '')} · استلام ${rel(b.pickup)}</span><b class="pos">${m(amount)}</b></div>`).join('')}</div>` : ''}
@@ -125,13 +130,13 @@ export async function render(el) {
     <div class="mgrid" data-pane="dress">
       ${tops && tops.some((x) => x.rentals) ? (() => {
         const showCost = can('dress.cost');
-        const key = { income: (x) => x.income, net: (x) => x.income - (Number(x.d.cost) || 0), rentals: (x) => x.rentals, idle: (x) => -(x.last ? Date.parse(x.last) : 0) }[topSort] || ((x) => x.income);
+        const key = { income: (x) => x.income, net: (x) => x.income - x.spent - (Number(x.d.cost) || 0), rentals: (x) => x.rentals, idle: (x) => -(x.last ? Date.parse(x.last) : 0) }[topSort] || ((x) => x.income);
         const list = [...tops].sort((a, b) => key(b) - key(a)).slice(0, 8);
         const max = Math.max(1, ...tops.map((x) => x.income));
         return `<section class="card st tops">
         <h2 class="sec">${icon('chart')}الفساتين وكسبها <small>من أول ما اتسجلت</small></h2>
         <div class="chips tops__s">${[['income', 'الأكتر دخل'], ...(showCost ? [['net', 'الأكتر ربح']] : []), ['rentals', 'الأكتر إيجار'], ['idle', 'الواقفة']].map(([k, l]) => `<button class="chip${k === topSort ? ' is-on' : ''}" data-top="${k}">${l}</button>`).join('')}</div>
-        <div class="tops__l">${list.map((x) => { const cost = Number(x.d.cost) || 0, net = x.income - cost; return `<a class="tops__r" href="#/dress/${x.d.id}">
+        <div class="tops__l">${list.map((x) => { const cost = Number(x.d.cost) || 0, net = x.income - x.spent - cost; return `<a class="tops__r" href="#/dress/${x.d.id}">
           <span class="code">${esc(x.d.code)}</span>
           <span class="tops__b"><i style="width:${(x.income / max) * 100}%"></i></span>
           <b>${m(x.income)}</b>
@@ -187,7 +192,8 @@ export async function render(el) {
   });
 
   // ---------- مصروف / سحب / إيداع ----------
-  const entry = (kind) => modal(`
+  const allD = (await db.all('dresses')).sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+  const entry = (kind, code = '') => modal(`
     <h3 class="modal__t">${kind === 'expense' ? 'مصروف جديد' : 'سحب أو إيداع'}</h3>
     <div class="stack" style="gap:12px">
       ${kind === 'expense' ? `<div class="chips" id="cats">${EXPENSE_CATS.map((c, i) => `<button type="button" class="chip${i ? '' : ' is-on'}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>`
@@ -197,6 +203,7 @@ export async function render(el) {
         <div class="f"><label for="ma">المبلغ</label><div class="money"><input class="in" id="ma" inputmode="numeric" autocomplete="off"><em>${s.currency}</em></div></div>
         <div class="f"><label for="mm">من</label><select class="in" id="mm">${s.methods.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
         <div class="f"><label for="md">اليوم</label><input class="in" type="date" id="md" value="${today()}" max="${today()}"></div>
+        ${kind === 'expense' && allD.length ? `<div class="f"><label for="mx">على فستان معين؟ <span class="hint">اختياري</span></label><input class="in in--ltr" id="mx" list="mx-l" autocomplete="off" placeholder="الكود" value="${esc(code)}"><datalist id="mx-l">${allD.filter((d) => d.status !== 'sold').map((d) => `<option value="${esc(d.code)}">${esc(d.name || d.type)}</option>`).join('')}</datalist></div>` : ''}
         <div class="f"><label for="mn">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="mn" placeholder="${kind === 'expense' ? 'مثلاً: دراي كلين 3 فساتين' : ''}"></div>
       </div>
       <p class="hint bad" id="me" style="margin:0"></p>
@@ -213,12 +220,17 @@ export async function render(el) {
     $('[data-no]', box).onclick = () => done(null);
     $('[data-ok]', box).onclick = async () => {
       try {
-        const p = await addManual({ kind: k, amount: num($('#ma', box).value), method: $('#mm', box).value, category: k === 'expense' ? cat : '', note: $('#mn', box).value.trim(), day: $('#md', box).value });
+        const x = ($('#mx', box)?.value || '').trim().toUpperCase(), dress = x ? allD.find((d) => d.code.toUpperCase() === x) : null;
+        if (x && !dress) throw new Error(`مفيش فستان بكود ${x}`);
+        const p = await addManual({ dress, kind: k, amount: num($('#ma', box).value), method: $('#mm', box).value, category: k === 'expense' ? cat : '', note: $('#mn', box).value.trim(), day: $('#md', box).value });
         done(p);
       } catch (err) { $('#me', box).textContent = err.message; }
     };
   });
-  $('#exp', el)?.addEventListener('click', async () => { const p = await entry('expense'); if (p) { toast(`اتسجل مصروف ${m(p.amount)}`); sound('coin'); } });
+  const expense = async (code) => { const p = await entry('expense', code); if (p) { toast(`اتسجل مصروف ${m(p.amount)}${p.dressCode ? ` على ${p.dressCode}` : ''}`); sound('coin'); } };
+  $('#exp', el)?.addEventListener('click', () => expense(''));
+  // جاية من صفحة الفستان: المصروف مفتوح وكوده مكتوب
+  if (q.get('exp') && can('money.expense')) { const d = await db.get('dresses', q.get('exp')); history.replaceState(null, '', '#/money'); if (d) setTimeout(() => { if (el.isConnected) expense(d.code); }, 350); }
   $('#wd', el)?.addEventListener('click', async () => { const p = await entry('withdraw'); if (p) { toast(`اتسجل ${KIND[p.kind].label} ${m(p.amount)}`); sound('coin'); } });
 
   // ---------- عدّ الدرج ----------

@@ -84,6 +84,13 @@ export async function deleteCustomer(c) {
   const bs = await db.byIndex('bookings', 'customerId', c.id);
   if (bs.length) throw new Error(`العميلة دي عليها ${bs.length} حجز، فمينفعش تتمسح عشان حسابات الحجوزات.`);
   for (const x of await db.byIndex('idcards', 'customerId', c.id)) await db.del('idcards', x.id);
+  // اسمها ورقمها كمان في الانتظار وطلبات الموقع ورسايلها
+  if (c.phone) {
+    for (const w of await db.all('waits')) if (w.phone === c.phone) await db.del('waits', w.id);
+    const rq = new Set((await db.all('requests')).filter((r) => r.phone === c.phone).map((r) => r.id));
+    for (const m of await db.all('msgs')) if (m.r && rq.has(m.r)) await db.del('msgs', m.id);
+    for (const id of rq) await db.del('requests', id);
+  }
   await db.del('customers', c.id);
   await log('customer', c.id, `مسح عميلة: ${c.name}`);
 }

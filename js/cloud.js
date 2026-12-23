@@ -7,9 +7,10 @@
 // - صور الفساتين في مخزن عام (هي أصلاً على الموقع). صور البطايق بتترفع متشفرة في مخزن خاص.
 // - تمن الشرا بيترفع لوحده (dcost)، والسيرفر مبيدّيهوش غير للي معاها صلاحيته.
 // - الأصل الكامل للصورة بيفضل على الجهاز اللي اتصورت منه (عشان مساحة السحابة)، والأجهزة التانية بتاخد أكبر نسخة.
-import { db, STORES, LOCAL_META, onChange } from './db.js';
+import { db, STORES, NEW_STORES, LOCAL_META, onChange } from './db.js';
 import { adminStore, hasAdmin, toEmail, toUser } from './remember.js';
 import * as A from './auth.js';
+import { DEV } from './dev.js';
 
 const STAFF_DOMAIN = 'staff.dresscode.app';
 import { PROJECT } from './project.js';
@@ -22,7 +23,6 @@ let acct = null;     // الحساب الداخل على السيرفر دلوق
 let chan = null;
 // نوع الجهاز ده ورقمه: عشان الأجهزة تعرف مين فاتح معاها (من غير أي أسامي)
 export const KIND = !window.dcShell && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900 ? 'phone' : 'pc';
-const DEV = (() => { try { let d = localStorage.getItem('dc.dev'); if (!d) { d = Math.random().toString(36).slice(2, 12); localStorage.setItem('dc.dev', d); } return d; } catch { return Math.random().toString(36).slice(2, 12); } })();
 function readSeen() { try { return JSON.parse(localStorage.getItem('dc.seen')) || {}; } catch { return {}; } }
 const st = { phase: 'off', pending: 0, waiting: 0, last: null, error: '', note: '', peers: {}, seen: readSeen() };
 const subs = new Set();
@@ -274,6 +274,8 @@ async function pull() {
     cfg.cursors[acct.uid] = start;
     if (start > 0 && readsCost(acct)) await pullFrom(0, 'dcost');
   }
+  // كان على نسخة أقدم ماتعرفش الأنواع الجديدة، فعدّى عليها: بيجيبها مرة واحدة من الأول
+  if (cfg.stores !== 2) { if (cfg.cursors[acct.uid] > 0) for (const s of NEW_STORES) await pullFrom(0, s); cfg.stores = 2; await save(); }
   await pullFrom(cfg.cursors[acct.uid]);
 }
 
@@ -634,6 +636,16 @@ export async function checkOwnerLogin(email, password) {
 export async function nextBookingNo(atLeast) {
   if (!connected() || !acct || !navigator.onLine) return null;
   try { const { data, error } = await sb.rpc('next_booking_no', { at_least: atLeast }); return error ? null : Number(data); } catch { return null; }
+}
+
+// دالة على السيرفر بحساب اللي داخلة. من غير fn = دالة الإشعارات (push.js)
+export async function call(body, fn = '', args = null) {
+  if (!connected() || !acct || !sb) throw new Error('محتاجة نت والسحابة متصلة');
+  if (fn) { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(msg(error)); return data; }
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(`${cfg.url}/functions/v1/push`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${data.session?.access_token || ''}` }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('خدمة الإشعارات مش بترد');
+  return r.json();
 }
 
 // بعت أخطاء البرنامج للأدمن (من errors.js). لو مش مربوط أو مفيش نت بترجع false وتستنى

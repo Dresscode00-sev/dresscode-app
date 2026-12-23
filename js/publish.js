@@ -1,11 +1,12 @@
 // النشر: البرنامج بيبني ملفات الموقع ويرفعها على GitHub في تعديل واحد.
 // الصور بتتسمّى ببصمة محتواها، فالصورة اللي اترفعت قبل كده مبتترفعش تاني.
 import { db } from './db.js';
-import { dresses, site, sortSizes } from './store.js';
+import { dresses, site, sortSizes, settings } from './store.js';
 import { photosOf, asBlob } from './images.js';
 import { isActive, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
 import { must } from './auth.js';
+import { cloudInfo, PROJECT } from './cloud.js';
 
 const enc = new TextEncoder();
 async function hash(blob) {
@@ -81,6 +82,9 @@ export async function build() {
   // صورة الإطار اللي في آخر الموقع: الموقع بياخد مساراتها بدل الرقم اللي جوه البرنامج
   const pub = structuredClone(s);
   pub.brand.visitImage = null;
+  // طلبات الحجز من الموقع: عنوان السيرفر ورقم المحل بس (الاتنين عامين، والسيرفر هو اللي بيتأكد من كل طلب)
+  const cl = cloudInfo(), on = !!(await settings()).feat.req && !!cl?.shopId;
+  pub.request = on ? { on: true, url: cl.url, key: PROJECT.key, shop: cl.shopId } : { on: false };
   const vp = s.brand.visitImage ? await db.meta('visitPhoto', null) : null;
   if (vp) {
     // الإطار صغير، فنسخة 1200 كفاية حتى على شاشات الموبايل الحادة

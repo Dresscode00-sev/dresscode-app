@@ -1,7 +1,7 @@
 // نسخة احتياطي كاملة: ملف واحد متشفر بباسورد صاحبة المحل، فيه كل حاجة على الجهاز (فساتين وصور وعملاء وحجوزات وفلوس وموظفين).
 // التشفير: PBKDF2 (300 ألف لفة) ← AES-GCM. من غير الباسورد الملف مالوش أي لازمة، حتى لو اتسرق.
 // الاسترجاع بيبدّل اللي على الجهاز كله بالملف (والرقم السري بيرجع زي ما كان وقت النسخة).
-import { db, STORES, LOCAL_META } from './db.js';
+import { db, STORES, NEW_STORES, LOCAL_META } from './db.js';
 
 const MAGIC = 'dresscode-backup';
 const V = 1;
@@ -38,13 +38,13 @@ async function gz(bytes, mode) {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-async function keyFrom(password, salt) {
+export async function keyFrom(password, salt) {
   const base = await subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
   return subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ROUNDS }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 
 // اللي مايتنقلش من جهاز لجهاز: إعدادات السحابة بتاعة الجهاز ده، وعداد المحاولات الغلط
-const SKIP_META = new Set(['cloud', 'pinFails']);
+const SKIP_META = new Set(['cloud', 'pinFails', 'autoBackup', 'push']);
 
 export async function counts() {
   const out = {};
@@ -52,17 +52,19 @@ export async function counts() {
   return out;
 }
 
-export async function makeBackup(password, { shop = '' } = {}) {
-  if (!password || password.length < 8) throw new Error('الباسورد لازم 8 حروف على الأقل');
+// ready: مفتاح جاهز للنسخة اليومية (autobackup.js). light: من غير الأصول الكاملة للصور
+export async function makeBackup(password, { shop = '', ready = null, light = false } = {}) {
+  if (!ready && (!password || password.length < 8)) throw new Error('الباسورد لازم 8 حروف على الأقل');
   const data = {};
   for (const s of STORES) {
     let rows = await db.all(s);
     if (s === 'meta') rows = rows.filter((r) => !SKIP_META.has(r.key));
+    if (light && s === 'photos') rows = rows.map((r) => ({ ...r, original: null }));
     data[s] = await pack(rows);
   }
   const plain = await gz(enc.encode(JSON.stringify(data)), 'in');
-  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, await keyFrom(password, salt), plain);
+  const salt = ready?.salt || crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, ready?.key || await keyFrom(password, salt), plain);
   const n = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
   const file = { app: MAGIC, v: V, at: Date.now(), shop, counts: n, gz: typeof CompressionStream !== 'undefined', salt: b64(salt), iv: b64(iv), data: b64(ct) };
   return new Blob([JSON.stringify(file)], { type: 'application/json' });
@@ -97,7 +99,8 @@ export async function readBackup(file, password) {
 
 // بيبدّل كل اللي على الجهاز باللي في النسخة. الحاجات الخاصة بالجهاز ده (السحابة) بتتشال.
 export async function restoreBackup({ data }) {
-  for (const s of STORES) if (!Array.isArray(data[s])) throw new Error('الملف ناقص أو بايظ');
+  // نسخة قديمة من قبل البروفات والإكسسوارات: الأنواع الجديدة بترجع فاضية
+  for (const s of STORES) { if (!data[s] && NEW_STORES.includes(s)) data[s] = []; if (!Array.isArray(data[s])) throw new Error('الملف ناقص أو بايظ'); }
   await db.clearAll();
   for (const s of STORES) {
     for (const row of data[s]) {

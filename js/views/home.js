@@ -1,17 +1,26 @@
 import { esc, icon, countUp, stagger, still, $ } from '../ui.js';
 import { dresses, STATUSES, money, settings } from '../store.js';
 import { db, onChange } from '../db.js';
-import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut } from '../bookings.js';
+import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut, summary } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, rel } from '../dates.js';
-import { can, enabled, user, isOwner } from '../auth.js';
+import { can, canAny, enabled, user, isOwner } from '../auth.js';
+import { nextInst } from '../payplan.js';
+import { openWaits, canWait } from '../waits.js';
 import { connected } from '../cloud.js';
 import { fmt } from '../dates.js';
+import { openTasks, dayGroup } from '../tasks.js';
+import { taskHTML, taskClick } from '../taskui.js';
 
 export const title = 'الرئيسية';
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'صباح الخير' : h < 18 ? 'مساء الخير' : 'مساء النور'; };
 
+// الأقساط اللي فاتت أو ميعادها النهارده أو بكرة، والأقدم الأول
+async function dueInst(until) {
+  const by = new Map(); for (const p of await db.all('payments')) { if (!by.has(p.bookingId)) by.set(p.bookingId, []); by.get(p.bookingId).push(p); }
+  return (await db.all('bookings')).filter((b) => b.plan?.length && b.status !== 'cancelled').map((b) => ({ b, n: nextInst(b, summary(b, by.get(b.id) || []).due, today()) })).filter((x) => x.n && x.n.date <= until).sort((x, y) => x.n.date.localeCompare(y.n.date));
+}
 export async function render(el) {
   const paint = async (calm = false) => {
     const all = await dresses();
@@ -36,11 +45,18 @@ export async function render(el) {
       ...books.filter((b) => b.status === 'reserved' && (b.pickup === t || b.pickup === t1)).map((b) => [b, `استلام ${rel(b.pickup)}`, 'pickup']),
       ...books.filter((b) => b.status === 'out' && (b.ret === t || b.ret === t1)).map((b) => [b, `رجوع ${rel(b.ret)}`, 'return']),
     ];
+    // بروفات النهارده وبكرة، والتعديلات اللي لازم تخلص، والمتأخر
+    const tk = s.feat.fit ? (await openTasks()).filter((x) => ['late', 'today', 'tomorrow'].includes(dayGroup(x.t.date))) : [];
+    const cust = tk.length ? new Map((await db.all('customers')).map((c) => [c.id, c])) : null;
+    const reqs = s.feat.req && (can('booking.create') || can('booking.edit')) ? (await db.all('requests')).filter((r) => r.status === 'new').length : 0;
+    const msgBad = s.auto.on ? (await db.all('msgs')).filter((m) => m.st === 'failed' && Date.now() - m.at < 3 * 864e5).length : 0;
     const nPick = books.filter((b) => b.status === 'reserved' && b.pickup === t).length;
     const nRet = books.filter((b) => b.status === 'out' && b.ret === t).length;
     const nLate = books.filter(isLate).length;
     const line = nLate ? `ابدئي باللي اتأخر: ${nLate === 1 ? 'فستان لسه مرجعش' : `${nLate} فساتين لسه مرجعوش`}.` : nPick + nRet ? 'كل مواعيد النهارده تحت، بزرار لكل خطوة.' : books.length ? 'مفيش مواعيد النهارده.' : 'مفيش حجوزات شغالة دلوقتي.';
-    const bctx = agenda.length ? await loadCtx() : null;
+    const inst = s.feat.plan && canAny(['money.view', 'booking.pay']) ? await dueInst(t1) : [];
+    const freeW = s.feat.wait && canWait() ? (await openWaits()).filter((x) => x.free && x.w.st === 'wait') : [];
+    const bctx = agenda.length || inst.length ? await loadCtx() : null, ictx = bctx;
     // حجزين على نفس الفستان في نفس الأيام
     const dbl = await doubleBookings();
     // فلوس لسه ليها برة
@@ -67,7 +83,7 @@ export async function render(el) {
     <nav class="quick" aria-label="حاجات سريعة">${[
       can('booking.create') && ['booking/new', 'calendar', 'حجز جديد', 'is-gold'],
       can('dress.edit') && ['dress/new', 'dress', 'فستان جديد', ''],
-      ['bookings?v=cal', 'clock', 'التقويم', ''],
+      s.feat.qr && matchMedia('(pointer: coarse)').matches ? ['scan', 'qr', 'صوّري الكود', ''] : ['bookings?v=cal', 'clock', 'التقويم', ''],
       can('customer.view') && ['customers', 'users', 'العملاء', ''],
     ].filter(Boolean).map(([to, ic, l, c]) => `<a class="st ${c}" href="#/${to}"><i>${icon(ic)}</i>${l}</a>`).join('')}</nav>
     ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي حساب بيوزر وباسورد، وبيه تدخلي من أي جهاز وتضيفي موظفين. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">اعملي حساب</span></a>`}
@@ -75,6 +91,9 @@ export async function render(el) {
     ${dbl.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>${dbl.length === 1 ? 'فستان محجوز مرتين في نفس الأيام' : `${dbl.length} فساتين محجوزين مرتين في نفس الأيام`}</b>
       <p style="margin:4px 0 8px">ده بيحصل لو جهازين عملوا حجز وهما من غير نت. افتحي الحجز وغيّري الفستان أو المعاد.</p>
       <div class="dbl__list">${dbl.map(([a, b]) => `<span>${esc(a.dressCode || '')}: <a href="#/booking/${a.id}">حجز #${a.no}</a> (${fmt(a.pickup, { day: 'numeric', month: 'short' })}) و <a href="#/booking/${b.id}">حجز #${b.no}</a> (${fmt(b.pickup, { day: 'numeric', month: 'short' })})</span>`).join('')}</div></div></section>` : ''}
+    ${reqs ? `<a class="callout callout--dark st bk-nag" href="#/requests"><span>${icon('bell')}</span><div><b>${reqs === 1 ? 'طلب حجز جديد من الموقع' : `${reqs} طلبات حجز جديدة من الموقع`}</b><br>راجعيها وأكدي مع العميلة قبل ما حد يسبقها.</div><span class="btn btn--gold btn--sm">افتحيها</span></a>` : ''}
+    ${freeW.length ? `<a class="callout callout--dark st bk-nag" href="#/bookings?v=wait"><span>${icon('clock')}</span><div><b>${freeW.length === 1 ? `${esc(freeW[0].w.code)} فضي، و${esc(freeW[0].w.name)} مستنياه` : `${freeW.length} عميلات مستنيين فساتين فضيت`}</b><br>كلميهم قبل ما حد تاني يحجز.</div><span class="btn btn--gold btn--sm">شوفيهم</span></a>` : ''}
+    ${msgBad ? `<a class="callout st bk-nag" href="#/msgs?t=bad"><span>${icon('wa')}</span><div><b>${msgBad === 1 ? 'رسالة ماوصلتش' : `${msgBad} رسايل ماوصلوش`}</b><br>غالباً الرقم غلط أو مش على واتساب.</div><span class="btn btn--dark btn--sm">شوفيها</span></a>` : ''}
     ${showSteps ? `<section class="card st start-steps"><h2 class="sec">${icon('star')}نبدأ؟ <small>${steps.filter((x) => x[0]).length} من ${steps.length}</small></h2>
       <ol>${steps.map(([done, t, href]) => `<li class="${done ? 'is-done' : ''}">${done ? `<span class="start-steps__ok">${icon('check')}</span><s>${t}</s>` : `<a href="${href}"><span class="start-steps__n"></span>${t}<b aria-hidden="true">←</b></a>`}</li>`).join('')}</ol></section>` : ''}
     ${bkOld ? `<a class="callout st bk-nag" href="#/me"><span>${icon('archive')}</span><div><b>${lastBk ? `آخر نسخة احتياطي من ${Math.floor((Date.now() - lastBk) / 864e5)} يوم` : 'لسه معملتيش نسخة احتياطي'}</b><br>البيانات على الجهاز ده بس. نزّلي نسخة كل أسبوع، أو اربطي المحل بالسحابة.</div><span class="btn btn--dark btn--sm">نزّلي نسخة</span></a>` : ''}
@@ -85,6 +104,10 @@ export async function render(el) {
         : `<p class="hint" style="margin:0">مفيش استلام ولا رجوع النهارده أو بكرة.${books.length ? '' : ' أول ما تعملي حجز هيظهر هنا.'}</p>`}
       <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/bookings">${icon('calendar')}كل الحجوزات والتقويم</a>
     </section>
+
+    ${inst.length ? `<section class="card st agenda" style="margin-bottom:22px" id="h-inst"><h2 class="sec">${icon('cash')}أقساط ميعادها جه <small>${inst.length}</small></h2><div class="agenda-grid" style="gap:10px">${inst.slice(0, 6).map(({ b, n }) => rowHTML(b, ictx, { note: `<b class="${n.late ? 'neg' : ''}">${money(n.amount, s.currency)}</b> · ${n.late ? `فات ميعاده ${rel(n.date)}` : rel(n.date)}`, wa: 'inst' })).join('')}</div>${inst.length > 6 ? `<p class="hint" style="margin:10px 0 0">و${inst.length - 6} تانيين.</p>` : ''}</section>` : ''}
+
+    ${tk.length ? `<section class="card st" style="margin-bottom:22px"><h2 class="sec">${icon('scissors')}البروفات والتعديلات <small>${tk.length}</small></h2><div class="tks">${tk.slice(0, 8).map(({ t: x, b }) => taskHTML(x, { b, c: cust.get(b?.customerId), book: true })).join('')}</div><a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/tasks">كل البروفات والتعديلات</a></section>` : ''}
 
     <div class="kpis">
       <a class="kpi kpi--dark st" href="#/dresses"><span>${icon('dress')}كل الفساتين</span><b data-n="${all.length}">0</b><small>${by.sold ? `منهم ${by.sold} اتباعوا` : 'في المخزن'}</small></a>
@@ -128,13 +151,14 @@ export async function render(el) {
     };
     if (calm) still(enter); else enter();
   };
-  el.addEventListener('click', (e) => {
+  el.addEventListener('click', async (e) => {
+    if (await taskClick(e)) return;
     const w = e.target.closest('[data-wa]'); if (w) { loadCtx().then((c) => openWA(w.dataset.wa, w.dataset.b, c)); return; }
     const r = e.target.closest('.brow'); if (r && !e.target.closest('a,button')) r.querySelector('.brow__a')?.click();
   });
   await syncAll();
   await paint();
   let tm;
-  const off = onChange((name) => { if (['dresses', 'meta', 'bookings', 'payments'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint(true), 250); } });
+  const off = onChange((name) => { if (['dresses', 'meta', 'bookings', 'payments', 'tasks', 'requests', 'msgs', 'waits'].includes(name)) { clearTimeout(tm); tm = setTimeout(() => paint(true), 250); } });
   return () => { clearTimeout(tm); off(); };
 }

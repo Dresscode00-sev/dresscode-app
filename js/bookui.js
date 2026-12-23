@@ -64,7 +64,7 @@ export async function openWA(key, bookingId, ctx) {
   if (!c?.phone || !validPhone(normalizePhone(c.phone))) { toast('رقم العميلة مش مظبوط', 'bad'); return; }
   const sum = summary(b, await paymentsOf(b.id));
   const text = await fillTemplate(key, b, c, ctx.dresses.get(b.dressId), sum);
-  await sendWA(c.phone, text, c.name);
+  if (await sendWA(c.phone, text, c.name)) (await import('./auto.js')).markSent(key, b).catch(() => {});
 }
 
 export const relTag = (s) => `<span class="rel">${rel(s)}</span>`;

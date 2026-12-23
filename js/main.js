@@ -1,7 +1,8 @@
 // قلب البرنامج: القايمة، التنقل بين الشاشات، القفل والصلاحيات، والتحديث التلقائي.
-import { $, esc, icon, ripple, reduced, modal } from './ui.js';
+import { $, esc, icon, ripple, reduced, modal, toast } from './ui.js';
 import { boot } from './store.js';
 import { initAuth, enabled, user, people, activePeople, usesPassword, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
+import { leaving, askLeave, setLeave } from './leave.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { showEntry, closeEntry, entryOpen } from './entry.js';
 import { initShell, opened } from './shell.js';
@@ -15,9 +16,15 @@ import { finishTrash } from './remove.js';
 import { initSound, sound } from './sound.js';
 import { initLink } from './link.js';
 import { initWa } from './wa.js';
+import { initAuto } from './auto.js';
+import { initAutoBackup } from './autobackup.js';
+import { initPush } from './push.js';
+import { settings, feat } from './store.js';
+import { onChange, db } from './db.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
+import { readCode } from './qr.js';
 
-export const VERSION = '0.10.0';
+export const VERSION = '0.11.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -74,7 +81,11 @@ const NAV = [
   { id: 'dresses', label: 'الفساتين', icon: 'dress', tab: true },
   { id: 'bookings', label: 'الحجوزات', icon: 'calendar', tab: true },
   { id: 'customers', label: 'العملاء', icon: 'users', tab: true, perm: 'customer.view' },
-  // على الموبايل دول تحت زرار "المزيد"
+  // على الموبايل دول تحت زرار "المزيد". on: الشاشة بتظهر بس لو متشغلة من الإعدادات ← التحكم
+  { id: 'requests', label: 'طلبات الموقع', icon: 'bell', perm: ['booking.create', 'booking.edit'], on: () => feat().req },
+  { id: 'tasks', label: 'البروفات والتعديلات', icon: 'scissors', on: () => feat().fit },
+  { id: 'scan', label: 'صوّري الكود', icon: 'qr', on: () => feat().qr && matchMedia('(pointer: coarse)').matches },
+  { id: 'msgs', label: 'الرسايل', icon: 'wa', perm: ['settings', 'booking.edit', 'booking.create'], on: () => autoOn },
   { id: 'money', label: 'الفلوس', icon: 'cash', perm: MONEY },
   { id: 'site', label: 'الموقع', icon: 'globe', perm: 'site.edit' },
   { id: 'staff', label: 'الموظفين', icon: 'shield', perm: 'staff' },
@@ -96,13 +107,21 @@ const ROUTES = [
   [/^customers$/, () => import('./views/customers.js'), 'customer.view'],
   [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
   [/^money$/, () => import('./views/money.js'), MONEY],
+  [/^report$/, () => import('./views/report.js'), 'money.view'],
+  [/^bulk$/, () => import('./views/bulk.js'), 'dress.edit'],
   [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
   [/^cloud$/, () => import('./views/cloud.js'), 'staff'],
   [/^me$/, () => import('./views/me.js')],
+  [/^tasks$/, () => import('./views/tasks.js')],
+  [/^accessories$/, () => import('./views/accessories.js')],
+  [/^scan$/, () => import('./views/scan.js')],
+  [/^msgs$/, () => import('./views/msgs.js'), ['settings', 'booking.edit', 'booking.create']],
+  [/^requests$/, () => import('./views/requests.js'), ['booking.create', 'booking.edit']],
 ];
 
 const okPerm = (p) => !p || (Array.isArray(p) ? canAny(p) : can(p));
-const allowed = (n) => okPerm(n.perm);
+let autoOn = false;
+const allowed = (n) => okPerm(n.perm) && (!n.on || n.on());
 const link = (cls, n) => `<a class="${cls}" href="#/${n.id}" data-id="${n.id}">${icon(n.icon)}<span>${n.label}</span></a>`;
 function navHTML(cls) {
   const list = NAV.filter(allowed);
@@ -146,6 +165,23 @@ function buildNav() {
   }
 }
 
+// القايمة بتتبني من جديد لو حاجة اتشغلت أو اتقفلت من التحكم، ورقم الطلبات الجديدة بيتكتب جنبها
+let navSig = '', reqN = -1;
+async function badges() {
+  if (!signedIn()) return;
+  const s = await settings(); autoOn = s.auto.on;
+  const sig = JSON.stringify([s.feat, autoOn]);
+  if (navSig && sig !== navSig) { buildNav(); const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; document.querySelectorAll('.navi, .tab, .more__a').forEach((a) => a.classList.toggle('is-on', a.dataset.id === id)); }
+  navSig = sig;
+  const n = s.feat.req && canAny(['booking.create', 'booking.edit']) ? (await db.all('requests')).filter((r) => r.status === 'new').length : 0;
+  document.querySelectorAll('.nb').forEach((b) => b.remove());
+  if (n) for (const a of document.querySelectorAll('[data-id="requests"], #more')) a.insertAdjacentHTML('beforeend', `<b class="nb">${n}</b>`);
+  // طلب جديد وصل والبرنامج مفتوح
+  if (reqN >= 0 && n > reqN) { sound('hello'); toast(n - reqN === 1 ? 'طلب حجز جديد من الموقع' : 'طلبات حجز جديدة من الموقع', 'info', 6000); }
+  reqN = n;
+}
+let badgeT; onChange((n) => { if (n === 'requests' || n === 'meta') { clearTimeout(badgeT); badgeT = setTimeout(() => badges().catch(() => {}), 200); } });
+
 const first0 = (p) => p.split('/')[0] || 'home';
 // الشاشة وقعت: بدل صفحة فاضية، رسالة واضحة وزرار يجرب تاني. الخطأ اتسجل في سجل الأخطاء
 function crashed(view, e) {
@@ -160,12 +196,21 @@ function deny(view, mod) {
   return mod;
 }
 
-let cleanup = null, token = 0, was = null;
+let cleanup = null, token = 0, was = null, at = '';
 const DETAIL = /^(dress|booking|customer)\/|^staff\/./;
 async function route(calm = false) {
   calm = calm === true; // بيتنده من hashchange كمان
   if (!signedIn()) return; // مقفول: شاشة الدخول أو القفل هي اللي ظاهرة
+  if (location.hash.startsWith('#/d/')) { const { id } = readCode(location.hash); history.replaceState(null, '', '#/' + (id ? 'dress/' + id : 'dresses')); } // لينك الليبل المختصر
   const path = location.hash.replace(/^#\/?/, '').split('?')[0];
+  // شاشة فيها شغل متحفظش: تحديث أو قفل ورجوع مابيمسحهاش، والخروج منها بيسأل الأول
+  const lv = leaving();
+  if (lv && $('#view').childElementCount) {
+    const to = location.hash;
+    if (to === at) { if (okPerm((ROUTES.find(([re]) => re.test(path)) || ROUTES[0])[2])) return; }
+    else { history.replaceState(null, '', at); if (await askLeave(lv)) { setLeave(null); location.hash = to; } return; }
+  }
+  at = location.hash;
   const my = ++token;
   const hit = ROUTES.find(([re]) => re.test(path)) || ROUTES[0];
   const params = path.match(hit[0]) || [];
@@ -175,7 +220,7 @@ async function route(calm = false) {
   if (my !== token) return;
 
   const first = path.split('/')[0];
-  const top = { dress: 'dresses', booking: 'bookings', customer: 'customers' }[first] || first;
+  const top = { dress: 'dresses', bulk: 'dresses', accessories: 'dresses', booking: 'bookings', customer: 'customers', report: 'money' }[first] || first;
   document.querySelectorAll('#me, #me-top').forEach((b) => b.classList.toggle('is-on', first === 'me'));
   document.querySelectorAll('.navi, .tab, .more__a').forEach((a) => a.classList.toggle('is-on', a.dataset.id === top));
   $('#more')?.classList.toggle('is-on', $('#more').dataset.more.split(' ').includes(top));
@@ -232,7 +277,8 @@ async function gate() {
     if (!signedIn()) return; // اللي فتح الشاشة هو اللي هيكمّل
   }
   opened();
-  buildNav();
+  autoOn = (await settings()).auto.on; navSig = '';
+  buildNav(); badges().catch(() => {});
   // نفس الشخص بنفس الصلاحيات والبيانات بس اتحدثت في الخلفية: الشاشة المفتوحة متتحركش
   const u = who(), sig = JSON.stringify([u?.id, u?.role, u?.perms, enabled()]);
   const calm = sig === shown && !!$('#view').children.length; shown = sig;
@@ -260,9 +306,16 @@ async function start() {
   await initAuth();
   await initCloud();
   onCloud(paintSync);
+  initAuto(); initAutoBackup(); initPush();
   document.getElementById('sync')?.addEventListener('click', () => syncNow());
   for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => navigate('me')); else meBtn(id); }
   addEventListener('hashchange', route);
+  // الدوسة على لينك بتسأل قبل ما العنوان يتغير، عشان زرار الرجوع يفضل مظبوط
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest?.('a[href^="#/"]'), lv = a && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && leaving();
+    if (!lv || a.getAttribute('href') === location.hash) return;
+    e.preventDefault(); if (await askLeave(lv)) { setLeave(null); location.hash = a.getAttribute('href'); }
+  });
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   // البرنامج اتقفل: لوحة المحلات متفضلش مفتوحة للي هتمسك الجهاز بعدها
   let inside = signedIn();

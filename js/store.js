@@ -2,6 +2,7 @@
 import { db, uid } from './db.js';
 import { SITE, SAMPLE } from './seed.js';
 import { user, must } from './auth.js';
+import { AUTO_DEFAULT, mergeAuto } from './plan.js';
 
 export const STATUSES = [
   { id: 'available', label: 'متاح', tone: 'ok' },
@@ -25,6 +26,10 @@ const DEFAULT_SETTINGS = {
   cleanDays: 2,        // أيام التنظيف بعد رجوع الفستان، الفستان بيفضل مقفول فيها
   pickupBefore: 1,     // الاستلام بيبقى قبل المناسبة بيوم
   returnAfter: 1,      // والرجوع بعدها بيوم
+  // تشغيل وقفل كل حاجة من الإعدادات ← التحكم. sign: off / ask / must
+  feat: { fit: true, acc: true, qr: true, plan: true, wait: true, sign: 'ask', req: false },
+  idleDays: 90, // تقرير الفساتين: الفستان بيتحسب واقف بعد كام يوم
+  auto: AUTO_DEFAULT, // الرسايل اللي بتتبعت لوحدها (plan.js)
   methods: ['كاش', 'إنستاباي', 'فودافون كاش', 'تحويل بنكي'],
   // رسايل الواتساب: الكلام اللي بين {} البرنامج بيحط مكانه البيانات الحقيقية
   templates: {
@@ -34,6 +39,11 @@ const DEFAULT_SETTINGS = {
     late: 'أهلاً يا {الاسم}،\nالفستان {الكود} كان ميعاد رجوعه {الرجوع} ولسه مرجعش.\nياريت تكلّمينا نتفق على ميعاد، عشان في عروسة تانية مستنياه 🙏',
     thanks: 'شكراً يا {الاسم} إنك اخترتي Dress Code 🤍\nالفستان رجع بالسلامة{رد_التأمين}.\nنتشرف بيكي في أي مناسبة جاية، ولو عجبتك الخدمة ابعتيلنا صورتك بالفستان 📸',
     debt: 'أهلاً يا {الاسم}،\nبعد ما الفستان {الكود} رجع لقينا: {سبب_الخصم}.\nقيمة التصليح {الخصم}، اتخصم منها {اتخصم_من_التأمين} من التأمين، وفاضل {المديونية}.\nرقم الحجز: {رقم_الحجز}',
+    fitting: 'أهلاً يا {الاسم} 🤍\nبنفكّرك ببروفة فستانك {الكود} {يوم_البروفة}، {ميعاد_البروفة}.\nالعنوان: {العنوان}\nلو الميعاد مش مناسب كلمينا نغيره.',
+    inst: 'أهلاً يا {الاسم} 🤍\nبنفكّرك بقسط فستانك {الكود}: {القسط}، ميعاده {يوم_القسط} ({ميعاد_القسط}).\nالمدفوع لحد دلوقتي {المدفوع}، والباقي كله {الباقي}.\nلو دفعتي خلاص اعتبري الرسالة مش موجودة 🙏',
+    free: 'أهلاً يا {الاسم} 🤍\nفستان {الكود} اللي كنتي عايزاه ليوم {المناسبة} فضي!\nلو لسه عايزاه ردي علينا النهارده ونحجزهولك، عشان في غيرك مستنيينه.',
+    reqGot: 'أهلاً يا {الاسم} 🤍\nوصلنا طلبك على فستان {الكود} ليوم {المناسبة}.\nهنراجعه ونكلمك نأكد معاكي. الفستان لسه ماتحجزش لحد ما نأكدلك.',
+    reqNo: 'أهلاً يا {الاسم} 🤍\nشكراً إنك اخترتينا. للأسف فستان {الكود} مش متاح يوم {المناسبة}.\nتحبي نرشحلك فساتين تانية متاحة في نفس اليوم؟',
   },
 };
 
@@ -84,11 +94,14 @@ export async function boot() {
 }
 
 // أي إعداد جديد بيتضاف في نسخة جديدة بياخد قيمته الافتراضية، من غير ما يمسح اللي اتعدّل قبل كده
+let featNow = DEFAULT_SETTINGS.feat;
+export const feat = () => featNow; // آخر حالة اتقرت (للقايمة والزراير)
 let curNow = DEFAULT_SETTINGS.currency; // عملة المحل، لأي رقم اتكتب من غير ما حد يحدد عملته
 export async function settings() {
   const s = await db.meta('settings', {});
   curNow = s.currency || DEFAULT_SETTINGS.currency;
-  return { ...structuredClone(DEFAULT_SETTINGS), ...s, templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
+  featNow = { ...DEFAULT_SETTINGS.feat, ...(s.feat || {}) };
+  return { ...structuredClone(DEFAULT_SETTINGS), ...s, feat: { ...featNow }, auto: mergeAuto(s.auto), templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
 }
 export const DEFAULT_TEMPLATES = DEFAULT_SETTINGS.templates;
 export const saveSettings = (s) => db.setMeta('settings', s);

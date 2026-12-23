@@ -1,7 +1,8 @@
 // دوّري في كل حاجة: فستان أو عميلة أو حجز أو شاشة، من مكان واحد. (Ctrl+K على الكمبيوتر)
 import { esc, icon, $, reduced } from './ui.js';
 import { dresses, statusOf, normalizePhone } from './store.js';
-import { can, signedIn } from './auth.js';
+import { can, canAny, signedIn } from './auth.js';
+import { feat } from './store.js';
 import { loadCtx, dressThumb } from './bookui.js';
 import { allBookings, isActive, isLate, BSTATUS } from './bookings.js';
 import { short } from './dates.js';
@@ -17,6 +18,13 @@ function actions() {
     ['مواعيد النهارده', 'clock', 'bookings?v=today'],
     ['التقويم', 'calendar', 'bookings?v=cal'],
     ['الفساتين المتاحة', 'check', 'dresses?s=available'],
+    can('money.view') && ['تقرير الفساتين', 'chart', 'report'],
+    feat().wait && canAny(['booking.create', 'booking.edit']) && ['قايمة الانتظار', 'clock', 'bookings?v=wait'],
+    can('dress.edit') && ['فساتين كتير بصورهم', 'image', 'bulk'],
+    feat().qr && ['صوّري كود فستان', 'qr', 'scan'],
+    feat().fit && ['البروفات والتعديلات', 'scissors', 'tasks'],
+    feat().acc && ['الإكسسوارات', 'crown', 'accessories'],
+    can('settings') && ['التحكم: الرسايل والإشعارات والنسخ', 'sliders', 'settings?t=ctl'],
     ['لون البرنامج وحجم الخط', 'eye', 'settings?t=look'],
     can('settings') && ['العملة وبيانات المحل', 'cash', 'settings?t=shop'],
     can('settings') && ['رسايل الواتساب', 'wa', 'settings?t=msgs'],

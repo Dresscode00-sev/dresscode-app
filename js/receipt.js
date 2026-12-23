@@ -1,10 +1,13 @@
 // إيصال وعقد الحجز للطباعة (أو حفظه PDF من شاشة الطباعة).
 // بيتطبع من نفس الصفحة: ورقة مخفية بتظهر وقت الطباعة بس، فبيشتغل على الويندوز والموبايل والمتصفح.
+import { planRows } from './payplan.js';
 import { esc } from './ui.js';
 import { db } from './db.js';
 import { settings, site, money } from './store.js';
 import { PAY, summary, paymentsOf, blockEnd } from './bookings.js';
 import { fmt } from './dates.js';
+import { signed, signSVG } from './sign.js';
+import { accText } from './acc.js';
 
 export const DEFAULT_TERMS = [
   'الفستان بيتسلّم للعميلة سليم ونضيف، وبيرجع في ميعاده من غير تأخير.',
@@ -21,7 +24,9 @@ export async function receiptHTML(b) {
   const m = summary(b, pays), cur = s.currency, $m = (n) => money(n, cur);
   const sale = b.kind === 'sale';
   const brand = st?.brand || {};
-  const terms = String(s.receiptTerms ?? DEFAULT_TERMS).split('\n').map((x) => x.trim()).filter(Boolean);
+  // موقّع: بتتطبع الشروط اللي وقّعت عليها هي، حتى لو اتغيرت في الإعدادات بعدها
+  const sg = signed(b) ? b.sign : null;
+  const terms = String(sg?.terms || (s.receiptTerms ?? DEFAULT_TERMS)).split('\n').map((x) => x.trim()).filter(Boolean);
   const rows = [
     ['المناسبة', day(b.event)],
     ['الاستلام', day(b.pickup)],
@@ -37,7 +42,7 @@ export async function receiptHTML(b) {
 
     <section class="rc__grid">
       <div><h2>العميلة</h2><p><b>${esc(c?.name || '—')}</b></p><p dir="ltr" style="text-align:right">${esc(c?.phone || '')}</p>${c?.area ? `<p>${esc(c.area)}</p>` : ''}</div>
-      <div><h2>الفستان</h2><p><b>${esc(b.dressCode || d?.code || '')}</b>${d?.name ? ` · ${esc(d.name)}` : ''}</p><p>${esc(d?.type || '')}${d?.sizes?.length ? ` · مقاس ${esc(d.sizes.join('، '))}` : ''}${d?.color ? ` · ${esc(d.color)}` : ''}</p>${b.alter ? `<p>تعديلات: ${esc(b.alter)}</p>` : ''}</div>
+      <div><h2>الفستان</h2><p><b>${esc(b.dressCode || d?.code || '')}</b>${d?.name ? ` · ${esc(d.name)}` : ''}</p><p>${esc(d?.type || '')}${d?.sizes?.length ? ` · مقاس ${esc(d.sizes.join('، '))}` : ''}${d?.color ? ` · ${esc(d.color)}` : ''}</p>${b.alter ? `<p>تعديلات: ${esc(b.alter)}</p>` : ''}${b.acc?.length ? `<p>معاه: ${esc(accText(b.acc))}</p>` : ''}</div>
     </section>
 
     <table class="rc__t"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>
@@ -54,21 +59,24 @@ export async function receiptHTML(b) {
       ${pays.map((p) => `<tr><td>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</td><td>${esc(PAY[p.kind] || p.kind)}</td><td>${esc(p.method || '')}</td><td>${$m(p.amount)}</td></tr>`).join('')}
     </tbody></table>` : ''}
 
+    ${m.due && planRows(b, m.due).rows.length ? `<h2 class="rc__h">مواعيد الباقي</h2><table class="rc__t rc__pays"><tbody>${planRows(b, m.due).rows.filter((r) => r.left).map((r) => `<tr><td>${day(r.date)}</td><td>${$m(r.left)}</td></tr>`).join('')}</tbody></table>` : ''}
+
     ${sale ? '' : `<h2 class="rc__h">الشروط</h2><ol class="rc__terms">${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
     <p class="rc__note">الفستان مقفول لحد ${day(blockEnd(b))}.</p>`}
 
     <footer class="rc__sign">
-      <div><span>إمضاء العميلة</span><i></i></div>
+      <div><span>إمضاء العميلة</span>${sg ? `<i class="rc__sg">${signSVG(sg)}</i><small>${new Date(sg.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>` : '<i></i>'}</div>
       <div><span>إمضاء المحل</span><i></i></div>
     </footer>
   </div>`;
 }
 
-export async function printReceipt(b) {
+export const printReceipt = async (b) => printSheet(await receiptHTML(b));
+export async function printSheet(html) {
   document.getElementById('print-sheet')?.remove();
   const sheet = document.createElement('div');
   sheet.id = 'print-sheet';
-  sheet.innerHTML = await receiptHTML(b);
+  sheet.innerHTML = html;
   document.body.appendChild(sheet);
   document.documentElement.classList.add('printing');
   const done = () => { document.documentElement.classList.remove('printing'); sheet.remove(); removeEventListener('afterprint', done); };

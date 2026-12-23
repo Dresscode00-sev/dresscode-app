@@ -6,14 +6,25 @@ import { db, uid } from '../db.js';
 import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
 import {
   BSTATUS, PAY, isActive, isLate, pickupMissed, blockEnd, summary, paymentsOf, addPayment, saveBooking,
-  findOrCreateCustomer, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress, conflicts,
+  findOrCreateCustomer, nameClash, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress, conflicts,
 } from '../bookings.js';
 import { printReceipt } from '../receipt.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
-import { can } from '../auth.js';
+import { can, user } from '../auth.js';
+import { notify } from '../push.js';
 import { trashed } from '../store.js';
 import { shake, celebrate } from '../motion.js';
+import { accessories, freeOf, accText, missingOf } from '../acc.js';
+import { tasksOf, syncAlter, canTask, isOpen } from '../tasks.js';
+import { taskHTML, taskModal, taskClick } from '../taskui.js';
+import { signFlow, signed, signStale, signSVG, canSign } from '../sign.js';
+import { autoCard, autoClick, markSent } from '../auto.js';
+import { onChange } from '../db.js';
+import { planHTML, planModal } from '../planui.js';
+import { nextInst, dueBy } from '../payplan.js';
+import { canWait, setWait, isOpenWait } from '../waits.js';
+import { waitModal, freedModal, freedFor } from '../waitui.js';
 
 export let title = 'حجز';
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : null; };
@@ -39,18 +50,26 @@ async function form(el, b, q, navigate) {
   // حجز جديد من صفحة العميلة: الاسم والرقم بيتملوا لوحدهم
   const cust = await db.get('customers', b ? b.customerId : q.get('customer') || '-');
   title = isNew ? 'حجز جديد' : `تعديل حجز ${b.no}`;
+  // جاية من طلب على الموقع: كل حاجة كتبتها العميلة بتتملى
+  const reqR = isNew && q.get('req') ? await db.get('requests', q.get('req')) : null;
+  const waitR = isNew && q.get('wait') ? await db.get('waits', q.get('wait')) : null;
+  const local = (p) => (p ? (p.startsWith('20') ? '0' + p.slice(2) : p) : '');
+  const accAll = s.feat.acc ? await accessories() : [];
   const custPhone = cust?.phone ? (cust.phone.startsWith('20') ? '0' + cust.phone.slice(2) : cust.phone) : '';
 
   const f = isNew ? {
     kind: 'rent', event: validDate(q.get('event')) ? q.get('event') : '', pickup: '', ret: '', cleanDays: s.cleanDays,
     dressId: ctx.dresses.has(q.get('dress')) ? q.get('dress') : '', name: cust?.name || '', phone: custPhone, price: null, insurance: null,
-    paidNow: null, method: s.methods[0], alter: '', notes: '',
-  } : { ...b, name: cust?.name || '', phone: custPhone };
+    paidNow: null, method: s.methods[0], alter: '', notes: '', acc: [],
+  } : { ...b, acc: (b.acc || []).map((x) => ({ ...x })), name: cust?.name || '', phone: custPhone };
+  if (reqR) Object.assign(f, { event: reqR.event, dressId: ctx.dresses.has(reqR.dressId) ? reqR.dressId : '', name: reqR.name, phone: local(reqR.phone), notes: reqR.note ? `من الموقع: ${reqR.note}` : '' });
+  if (waitR) Object.assign(f, { event: waitR.event, dressId: ctx.dresses.has(waitR.dressId) ? waitR.dressId : '', name: waitR.name, phone: local(waitR.phone), notes: waitR.note || '' });
   const touched = { pickup: !isNew, ret: !isNew, price: !isNew, insurance: !isNew };
   if (isNew && f.event) { f.pickup = addDays(f.event, -s.pickupBefore); f.ret = addDays(f.event, s.returnAfter); }
+  const accSum = () => f.acc.reduce((t, x) => t + (accAll.find((a) => a.id === x.id)?.price || 0) * x.qty, 0);
   const applyDressDefaults = () => {
     const d = ctx.dresses.get(f.dressId); if (!d) return;
-    if (!touched.price) f.price = f.kind === 'sale' ? d.salePrice ?? null : d.rentPrice ?? null;
+    if (!touched.price) { const base = f.kind === 'sale' ? d.salePrice ?? null : d.rentPrice ?? null; f.price = base == null ? null : base + (f.kind === 'rent' ? accSum() : 0); }
     if (!touched.insurance) f.insurance = d.deposit ?? null;
   };
   applyDressDefaults();
@@ -82,6 +101,10 @@ async function form(el, b, q, navigate) {
         <label class="search" style="margin:12px 0">${icon('search')}<input id="dq" type="search" placeholder="دوّري بالكود أو الاسم أو اللون أو المقاس" aria-label="دوّري على فستان"></label>
         <div class="dpick" id="dpick"></div>
       </section>
+      ${accAll.length || f.acc.length ? `<section class="card st rent-only" id="s-acc">
+        <h2 class="sec">${icon('crown')}الإكسسوارات <small>بتتقفل مع الفستان في نفس الأيام</small></h2>
+        <div class="accp" id="accp"></div>
+      </section>` : ''}
     </div>
 
     <div class="stack">
@@ -180,6 +203,18 @@ async function form(el, b, q, navigate) {
       : `<p class="hint" style="margin:0">اختاري فستان من تحت.</p>`;
   }
 
+  // ---------- الإكسسوارات ----------
+  const accFree = (a) => (datesOk() ? freeOf(list, a, f.pickup, end(), b?.id) : a.qty);
+  function paintAcc() {
+    const box = $('#accp', el); if (!box) return;
+    // إكسسوار اتمسح من القايمة ولسه على الحجز: بيفضل ظاهر عشان يتشال لو عايزة
+    const rows = [...accAll, ...f.acc.filter((x) => !accAll.some((a) => a.id === x.id)).map((x) => ({ ...x, qty: x.qty, gone: true }))];
+    box.innerHTML = rows.map((a) => { const n = f.acc.find((x) => x.id === a.id)?.qty || 0, free = a.gone ? n : accFree(a);
+      return `<div class="accr${n ? ' is-on' : ''}${n > free ? ' is-bad' : ''}"><span><b>${esc(a.name)}</b><small>${n > free ? `مفيش غير ${free} في الأيام دي` : free ? `فاضي ${free}` : 'مش فاضي في الأيام دي'}${a.price ? ' · ' + money(a.price, s.currency) : ''}</small></span>
+        <span class="stepr"><button type="button" data-acc="${esc(a.id)}" data-by="-1" aria-label="قللي ${esc(a.name)}"${n ? '' : ' disabled'}>−</button><b>${n}</b><button type="button" data-acc="${esc(a.id)}" data-by="1" aria-label="زوّدي ${esc(a.name)}"${n < free && !a.gone ? '' : ' disabled'}>+</button></span></div>`; }).join('');
+  }
+  const accBad = () => f.kind === 'rent' && datesOk() && f.acc.find((x) => { const a = accAll.find((y) => y.id === x.id); return a && x.qty > accFree(a); });
+
   // ---------- العميلة ----------
   let suggT;
   function paintPhone() {
@@ -188,7 +223,7 @@ async function form(el, b, q, navigate) {
     $('#ph-ok', el).className = 'hint' + (f.phone && !validPhone(p) ? ' bad' : '');
   }
   async function suggest(term) {
-    const hits = await searchCustomers(term);
+    const hits = await searchCustomers(term); if (term !== $('#phone', el).value && term !== $('#cname', el).value) return;
     $('#sugg', el).innerHTML = hits.filter((c) => !(c.name === f.name && c.phone === normalizePhone(f.phone))).map((c) => {
       const n = list.filter((x) => x.customerId === c.id).length;
       return `<button type="button" class="sugg__i" data-c="${c.id}">${icon('users')}<span><b>${esc(c.name)}</b><small class="in--ltr">0${esc(c.phone.replace(/^20/, ''))}</small></span><em>${n ? `${n} حجز قبل كده` : 'عميلة قديمة'}</em></button>`;
@@ -212,6 +247,7 @@ async function form(el, b, q, navigate) {
     else if (f.kind === 'rent' && f.ret < f.pickup) add('dates', 'ret', 'الرجوع لازم يبقى بعد الاستلام');
     if (!f.dressId) add('dress', 'dq', 'الفستان');
     else if (clash(f.dressId).length) add('dress', 'dq', 'الفستان ده محجوز في المواعيد دي');
+    if (accBad()) add('dress', 'dq', `${accBad().name} مش فاضية بالعدد ده`);
     if (!validPhone(p)) add('cust', 'phone', f.phone ? 'رقم الموبايل مش مظبوط' : 'رقم الموبايل');
     if (!f.name.trim()) add('cust', 'cname', 'اسم العميلة');
     if (f.price == null) add('money', 'price', 'السعر');
@@ -233,17 +269,29 @@ async function form(el, b, q, navigate) {
       : `<b class="code">${esc(d.code)}</b> · ${fmt(f.pickup, { day: 'numeric', month: 'short' })}${f.kind === 'rent' ? ` ← ${fmt(f.ret, { day: 'numeric', month: 'short' })}` : ''} · ${money(f.price, s.currency)}`;
   }
 
-  const paintAll = () => { paintKind(); paintRange(); paintDresses(); paintPhone(); paintMoney(); };
+  const paintAll = () => { paintKind(); paintRange(); paintDresses(); paintAcc(); paintPhone(); paintMoney(); };
   paintAll(); rail();
   for (const ev of ['click', 'input', 'change']) el.addEventListener(ev, () => setTimeout(rail));
 
   el.addEventListener('click', async (e) => {
     const stp = e.target.closest('[data-step]');
     if (stp) { const n = $('#s-' + stp.dataset.step, el); n.scrollIntoView({ behavior: 'smooth', block: 'center' }); n.querySelector('input:not([hidden])')?.focus({ preventScroll: true }); return; }
+    const ac = e.target.closest('[data-acc]');
+    if (ac) {
+      const a = accAll.find((x) => x.id === ac.dataset.acc) || f.acc.find((x) => x.id === ac.dataset.acc), cur = f.acc.find((x) => x.id === a.id), n = (cur?.qty || 0) + Number(ac.dataset.by);
+      if (n > 0 && ac.dataset.by > 0 && n > accFree(a)) return;
+      f.acc = n > 0 ? (cur ? f.acc.map((x) => (x.id === a.id ? { ...x, qty: n } : x)) : [...f.acc, { id: a.id, name: a.name, qty: 1 }]) : f.acc.filter((x) => x.id !== a.id);
+      const by = (a.price || 0) * Number(ac.dataset.by);
+      if (!touched.price) applyDressDefaults(); else if (by && f.price != null) { f.price = Math.max(0, f.price + by); toast(by > 0 ? `السعر زاد ${money(by, s.currency)}` : `السعر قل ${money(-by, s.currency)}`, 'info'); }
+      $('#price', el).value = f.price ?? '';
+      setDirty(); paintAcc(); paintMoney(); return;
+    }
     const k = e.target.closest('#kind button');
     if (k) { f.kind = k.dataset.k; touched.price = false; applyDressDefaults(); $('#price', el).value = f.price ?? ''; setDirty(); paintAll(); return; }
     const d = e.target.closest('.dopt');
     if (d) {
+      const bd = ctx.dresses.get(d.dataset.d);
+      if (d.classList.contains('is-busy') && s.feat.wait && canWait() && bd.status !== 'damaged' && validDate(f.event) && f.event >= today()) { await waitModal(bd, { event: f.event, name: f.name, phone: f.phone, why: `محجوز في مواعيدك` }); return; }
       if (d.classList.contains('is-busy')) { toast('الفستان ده مش فاضي في المواعيد دي', 'bad'); return; }
       f.dressId = d.dataset.d; applyDressDefaults();
       $('#price', el).value = f.price ?? ''; if ($('#ins', el)) $('#ins', el).value = f.insurance ?? '';
@@ -275,11 +323,11 @@ async function form(el, b, q, navigate) {
     if (t.id === 'pickup') { f.pickup = v; touched.pickup = true; }
     if (t.id === 'ret') { f.ret = v; touched.ret = true; }
     if (t.id === 'clean') f.cleanDays = Math.max(0, Math.min(30, parseInt(v, 10) || 0));
-    if (['event', 'pickup', 'ret', 'clean'].includes(t.id)) { paintRange(); paintDresses(); }
+    if (['event', 'pickup', 'ret', 'clean'].includes(t.id)) { paintRange(); paintDresses(); paintAcc(); }
     if (t.id === 'dq') { dq = v; paintDresses(); return; }
     if (t.id === 'phone' || t.id === 'cname') {
       if (t.id === 'phone') { f.phone = v; paintPhone(); } else f.name = v;
-      clearTimeout(suggT); suggT = setTimeout(() => suggest(v), 200);
+      clearTimeout(suggT); suggT = setTimeout(() => suggest(v), 80);
     }
     if (t.id === 'price') { f.price = num(v); touched.price = true; paintMoney(); }
     if (t.id === 'ins') { f.insurance = num(v); touched.insurance = true; paintMoney(); }
@@ -301,20 +349,37 @@ async function form(el, b, q, navigate) {
     }
     saving = true; $('#save', el).disabled = true;
     try {
-      const c = await findOrCreateCustomer({ name: f.name.trim(), phone: f.phone });
+      // الرقم متسجل باسم تاني: ممكن تكون غلطة في الرقم، أو أختها بتحجز برقمها، أو تصليح للاسم
+      const old = await nameClash({ name: f.name, phone: f.phone }); let rename = false;
+      if (old) {
+        const r = await modal(`<h3 class="modal__t">${icon('users')} الرقم ده متسجل باسم تاني</h3>
+          <p class="modal__p">الرقم <span dir="ltr">${esc(local(old.phone))}</span> بتاع <b>${esc(old.name)}</b>، وإنتي كاتبة <b>${esc(f.name.trim())}</b>.</p>
+          <div class="acts-l"><button type="button" data-r="keep">${icon('check')}احجزي باسم ${esc(old.name)}</button><button type="button" data-r="new">${icon('pen')}غيّري اسمها لـ ${esc(f.name.trim())}</button><button type="button" data-r="phone">${icon('phone')}الرقم غلط، هعدّله</button></div>`,
+        (box, done) => box.querySelectorAll('[data-r]').forEach((x) => { x.onclick = () => done(x.dataset.r); }));
+        if (r !== 'keep' && r !== 'new') { saving = false; $('#save', el).disabled = false; if (r === 'phone') setTimeout(() => { $('#phone', el).focus(); $('#phone', el).select(); }, 260); return; }
+        rename = r === 'new';
+      }
+      const c = await findOrCreateCustomer({ name: f.name.trim(), phone: f.phone, rename });
       const d = ctx.dresses.get(f.dressId);
       const rec = {
         ...(b || {}), kind: f.kind, event: validDate(f.event) ? f.event : f.pickup, pickup: f.pickup,
         ret: f.kind === 'sale' ? null : f.ret, cleanDays: f.kind === 'sale' ? 0 : Number(f.cleanDays) || 0,
         dressId: d.id, dressCode: d.code, customerId: c.id,
         price: f.price, insurance: f.kind === 'sale' ? 0 : f.insurance || 0,
-        alter: f.alter.trim(), notes: f.notes.trim(), status: b?.status || 'reserved',
+        alter: (f.alter || '').trim(), notes: (f.notes || '').trim(), status: b?.status || 'reserved',
+        acc: f.kind === 'sale' ? [] : f.acc,
       };
       if (isNew) rec.id = uid();
       const oldDress = b?.dressId;
       const saved = await saveBooking(rec, { isNew });
       // الفستان اتغير في التعديل: الفستان القديم يرجع متاح لو مبقاش عليه حجز قريب
       if (oldDress && oldDress !== saved.dressId) await syncDress(oldDress);
+      await syncAlter(saved);
+      if (reqR) await db.put('requests', { ...reqR, status: 'done', bookingId: saved.id, doneAt: Date.now(), by: user()?.name || '' });
+      // كانت في الانتظار على نفس الفستان: تتشال من القايمة لوحدها
+      if (isNew) for (const w of await db.all('waits')) if (w.id === waitR?.id || (isOpenWait(w) && w.phone === c.phone && w.dressId === saved.dressId && Math.abs(diffDays(w.event, saved.event)) <= 1)) await setWait(w.id, 'done', { bookingId: saved.id });
+      if (!isNew) for (const id of new Set([oldDress, saved.dressId])) { const w = await freedFor(id); if (w.length) { setTimeout(() => toast(`${w[0].w.code} فضي، و${w[0].w.name} مستنياه. شوفي الانتظار`, 'info', 6000), 900); break; } }
+      if (isNew) notify('booking', { no: saved.no, code: saved.dressCode, day: saved.pickup, id: saved.id });
       if (isNew && f.paidNow) await addPayment(saved, f.kind === 'sale' ? 'sale' : 'rent', f.paidNow, f.method, 'عربون');
       dirty = false;
       toast(isNew ? `اتسجل حجز #${saved.no}` : 'اتحفظ التعديل');
@@ -352,6 +417,10 @@ async function detail(el, b0, q, navigate) {
     const cur = s.currency, $m = (n) => money(n, cur);
     const late = isLate(b);
     const sale = b.kind === 'sale';
+    const tasks = await tasksOf(b.id);
+    const openAlt = tasks.filter((t) => t.kind === 'alt' && isOpen(t, b)), openFit = tasks.find((t) => t.kind === 'fit' && isOpen(t, b) && t.date >= today());
+    const auto = await autoCard(b);
+    const canT = canTask() && b.status === 'reserved' && s.feat.fit;
     const clash = isActive(b) && b.dressId ? await conflicts(b.dressId, b.pickup, blockEnd(b), b.id) : [];
     const steps = sale
       ? [['اتحجز', b.createdAt], ['اتسلّم', b.outAt]]
@@ -381,7 +450,7 @@ async function detail(el, b0, q, navigate) {
 
     <div class="form">
       <div class="stack">
-        ${b.alter ? `<div class="callout st"><span>${icon('dress')}</span><div><b>تعديلات مطلوبة على الفستان</b><br>${esc(b.alter)}</div></div>` : ''}
+        ${b.alter && !tasks.some((t) => t.id === 'alt-' + b.id) ? `<div class="callout st"><span>${icon('dress')}</span><div><b>تعديلات مطلوبة على الفستان</b><br>${esc(b.alter)}</div></div>` : ''}
         <section class="card st">
           <h2 class="sec">${icon('calendar')}المواعيد</h2>
           <div class="dl">
@@ -391,6 +460,14 @@ async function detail(el, b0, q, navigate) {
             <div><span>الفستان مقفول لحد</span><b>${fmt(blockEnd(b))}</b><small>${b.cleanDays ? days(b.cleanDays) + ' تنظيف' : 'من غير تنظيف'}</small></div>`}
           </div>
         </section>
+
+        ${tasks.length || canT ? `<section class="card st" id="b-tasks">
+          <h2 class="sec">${icon('scissors')}البروفات والتعديلات</h2>
+          ${tasks.length ? `<div class="tks">${tasks.map((t) => taskHTML(b.status === 'reserved' || t.done ? t : { ...t, done: t.done || b.outAt || b.cancelledAt || Date.now() })).join('')}</div>` : '<p class="hint" style="margin:0">مفيش بروفة متحددة لسه.</p>'}
+          ${canT ? `<div class="wa-acts" style="margin-top:12px"><button class="btn btn--ghost btn--sm" id="t-fit">${icon('plus')}بروفة</button><button class="btn btn--ghost btn--sm" id="t-alt">${icon('plus')}تعديل على الفستان</button></div>` : ''}
+        </section>` : ''}
+
+        ${b.acc?.length ? `<section class="card st"><h2 class="sec">${icon('crown')}الإكسسوارات</h2><div class="tks">${b.acc.map((a) => { const miss = missingOf(b, a); return `<div class="tk${miss ? ' tk--late' : ''}"><span class="tk__ic">${icon('crown')}</span><div class="tk__b"><b>${esc(a.name)}</b></div><span class="tk__w">${miss ? `ناقص ${miss}` : b.status === 'returned' ? 'رجع ✓' : '× ' + a.qty}</span></div>`; }).join('')}</div></section>` : ''}
 
         ${b.inspection ? `<section class="card st">
           <h2 class="sec">${icon('zoom')}فحص الفستان لما رجع</h2>
@@ -415,13 +492,20 @@ async function detail(el, b0, q, navigate) {
             ${m.insOut ? `<div><span>اترد للعميلة</span><b>${$m(m.insOut)}</b></div>` : ''}
             ${m.debt ? `<div class="is-big is-due"><span>تعويض تلف لسه عليها</span><b>${$m(m.debt)}</b></div>` : ''}`}
           </div>
+          ${planHTML(b, m, s)}
           ${pays.length ? `<details class="pays"><summary>كل الحركات (${pays.length})</summary><div class="pays__l">${pays.map((p) => `<div><span class="pays__k pays__k--${p.kind}">${PAY[p.kind]}</span><span>${esc(p.method || '')}${p.note ? ' · ' + esc(p.note) : ''}</span><b>${['ins_out', 'refund'].includes(p.kind) ? '−' : ''}${$m(p.amount)}</b><time>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</time></div>`).join('')}</div></details>` : ''}
           ${b.status !== 'cancelled' && can('booking.pay') ? `<button class="btn btn--ghost btn--sm" id="pay" style="margin-top:12px">${icon('plus')}سجّلي دفعة</button>` : ''}
         </section>
 
+        ${b.sign?.d || (s.feat.sign !== 'off' && b.status === 'reserved' && canSign()) ? `<section class="card st">
+          <h2 class="sec">${icon('pen')}توقيع العميلة</h2>
+          ${signed(b) ? `<div class="sgbox">${signSVG(b.sign)}</div><p class="hint" style="margin:8px 0 0">وقّعت ${new Date(b.sign.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}، وبيتطبع في العقد.</p>`
+            : `<p style="margin:0 0 10px">${signStale(b) ? '<b>الحجز اتعدل بعد التوقيع.</b> محتاج توقيع جديد على البيانات الجديدة.' : 'تراجع الشروط وتوقّع على الشاشة. أسهل من الموبايل بنفس الحساب.'}</p>${b.status === 'reserved' && canSign() ? `<button class="btn btn--ghost btn--sm" id="sign">${icon('pen')}خلّيها توقّع</button>` : ''}`}
+        </section>` : ''}
+        ${auto}
         ${c?.phone && templatesFor(b, m).length ? `<section class="card st">
           <h2 class="sec">${icon('wa')}رسايل واتساب</h2>
-          <div class="wa-acts">${templatesFor(b, m).map((k) => `<button class="btn btn--ghost btn--sm" data-msg="${k}">${icon('wa')}${TEMPLATE_LABELS[k]}</button>`).join('')}</div>
+          <div class="wa-acts">${[...templatesFor(b, m), ...(openFit ? ['fitting'] : [])].map((k) => `<button class="btn btn--ghost btn--sm" data-msg="${k}">${icon('wa')}${TEMPLATE_LABELS[k]}</button>`).join('')}</div>
           <p class="hint" style="margin:10px 0 0">بتشوفي الرسالة وتعدّليها قبل ما تتبعت. الكلام نفسه بيتغير من الإعدادات.</p>
         </section>` : ''}
       </div>
@@ -437,15 +521,15 @@ async function detail(el, b0, q, navigate) {
       ${b.status === 'returned' && m.debt && can('booking.pay') ? `<button class="btn btn--gold" id="pay-debt">${icon('cash')}سجّلي دفعة التعويض</button>` : ''}
     </div>`;
     stagger(el);
-    return { d, c, pays, m };
+    return { d, c, pays, m, openAlt, openFit };
   }
 
   let cur = await paint();
 
   // ---------- الرسايل ----------
   async function message(key) {
-    const text = await fillTemplate(key, b, cur.c, cur.d, cur.m);
-    await modal(`<h3 class="modal__t">${icon('wa')} ${TEMPLATE_LABELS[key]}</h3>
+    const text = await fillTemplate(key, b, cur.c, cur.d, cur.m, cur.openFit);
+    const sent = await modal(`<h3 class="modal__t">${icon('wa')} ${TEMPLATE_LABELS[key]}</h3>
       <p class="modal__p">لـ ${esc(cur.c.name)} · <span class="in--ltr">0${esc(cur.c.phone.replace(/^20/, ''))}</span></p>
       <textarea class="in wa-text wa-box" id="wa-t" rows="9">${esc(text)}</textarea>
       <div class="modal__acts" style="margin-top:14px"><a class="btn btn--wa" id="wa-go" target="_blank" rel="noopener">${icon('wa')}${waOn() ? 'ابعتي' : 'افتحي الواتساب'}</a><button class="btn btn--ghost" data-no>اقفلي</button></div>`,
@@ -459,23 +543,30 @@ async function detail(el, b0, q, navigate) {
       });
       $('[data-no]', box).onclick = () => done(false);
     });
+    if (sent) { await markSent(key, b, cur.openFit?.id); }
   }
 
   const methodSel = (id = 'mm') => `<select class="in" id="${id}">${s.methods.map((x) => `<option>${esc(x)}</option>`).join('')}</select>`;
   const moneyIn = (id, v, label, hint = '') => `<div class="f"><label for="${id}">${label}${hint ? ` <span class="hint">${hint}</span>` : ''}</label><div class="money"><input class="in" id="${id}" inputmode="numeric" value="${v ?? ''}"><em>${s.currency}</em></div></div>`;
 
   // ---------- التسليم ----------
-  async function doDeliver() {
+  async function doDeliver(skip = false) {
     const { m } = cur, sale = b.kind === 'sale';
+    // التوقيع إجباري: مفيش تسليم من غيره
+    if (s.feat.sign === 'must' && !signed(b)) { if (!(await signFlow(b.id))) { toast('التسليم محتاج توقيع العميلة الأول', 'bad'); return; } cur = await paint(); }
+    const ask = s.feat.sign === 'ask' && !signed(b) && !skip;
     const early = b.pickup > today();
     const r = await modal(`<h3 class="modal__t">تسليم ${esc(b.dressCode)} لـ ${esc(cur.c?.name || '')}</h3>
       <p class="modal__p">${early ? `ميعاد الاستلام ${rel(b.pickup)}، بس تقدري تسلّمي بدري. ` : ''}${sale ? 'بعد التسليم الفستان هيتشال من المخزن ومن الموقع.' : 'خدي الباقي والتأمين قبل ما الفستان يخرج.'}</p>
       <div class="fgrid">
-        ${moneyIn('dr', m.due || '', sale ? 'باقي التمن' : 'باقي الإيجار', m.due ? `الباقي ${money(m.due, s.currency)}` : 'خالص')}
+        ${moneyIn('dr', (b.plan?.length ? dueBy(b, m.due, today()) : m.due) || '', sale ? 'باقي التمن' : 'باقي الإيجار', m.due ? `الباقي ${money(m.due, s.currency)}` : 'خالص')}
         ${sale ? '' : moneyIn('di', m.insMissing || '', 'التأمين', m.insReq ? `المطلوب ${money(m.insReq, s.currency)}` : '')}
         <div class="f f--full"><label for="mm">اتدفع إزاي</label>${methodSel()}</div>
       </div>
+      ${cur.openAlt.length ? `<div class="range-msg is-bad" style="margin-top:12px">${icon('scissors')}<span>لسه في تعديل ماخلصش: ${esc(cur.openAlt.map((t) => t.text).join('، '))}</span></div>` : ''}
+      ${b.acc?.length ? `<div class="range-msg" style="margin-top:12px">${icon('crown')}<span>سلّمي معاه: <b>${esc(accText(b.acc))}</b></span></div>` : ''}
       <div class="range-msg" id="dmsg" style="margin-top:12px"></div>
+      ${ask ? `<button type="button" class="btn btn--ghost btn--sm" data-sign style="margin-top:12px">${icon('pen')}العميلة لسه ماوقّعتش. توقّع دلوقتي؟</button>` : ''}
       <div class="modal__acts" style="margin-top:16px"><button class="btn btn--gold" data-ok>${icon('upload')}اتسلّم الفستان</button><button class="btn btn--ghost" data-no>لسه</button></div>`,
     (box, done) => {
       const chk = () => {
@@ -487,9 +578,11 @@ async function detail(el, b0, q, navigate) {
       };
       box.addEventListener('input', chk); chk();
       $('[data-ok]', box).onclick = () => done({ rent: num($('#dr', box).value) || 0, insurance: sale ? 0 : num($('#di', box).value) || 0, method: $('#mm', box).value });
+      if ($('[data-sign]', box)) $('[data-sign]', box).onclick = () => done('sign');
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
+    if (r === 'sign') { await signFlow(b.id); cur = await paint(); return doDeliver(true); }
     await deliver(b, r);
     celebrate('اتسلّم');
     toast(sale ? 'الفستان اتباع واتسلّم' : 'الفستان اتسلّم. هيظهر في "مع العملاء"');
@@ -508,6 +601,8 @@ async function detail(el, b0, q, navigate) {
         <label class="sopt"><input type="radio" name="res" value="ready"><span>${icon('star')}سليم وجاهز على طول</span></label>
         <label class="sopt is-bad"><input type="radio" name="res" value="damaged"><span>${icon('alert')}فيه تلف أو حاجة ناقصة</span></label>
       </div>
+      ${b.acc?.length ? `<div class="accp" style="margin-top:12px">${b.acc.map((a) => `<div class="accr is-on" data-ab="${esc(a.id)}" data-q="${a.qty}"><span><b>${esc(a.name)}</b><small>رجع ${a.qty} من ${a.qty}</small></span><span class="stepr"><button type="button" data-by="-1" aria-label="قللي">−</button><b>${a.qty}</b><button type="button" data-by="1" aria-label="زوّدي" disabled>+</button></span></div>`).join('')}</div>
+        <div class="fgrid" id="am" style="margin-top:12px" hidden>${moneyIn('ac', '', 'تعويض الناقص', 'اختياري')}</div>` : ''}
       <div id="dmg" hidden>
         <div class="fgrid" style="margin-top:12px">
           <div class="f f--full"><label for="dn">إيه اللي حصل؟</label><input class="in" id="dn" placeholder="مثلاً: قطع في الذيل، بقعة على الصدر، ناقص حزام"></div>
@@ -525,26 +620,36 @@ async function detail(el, b0, q, navigate) {
         const res = $('input[name=res]:checked', box).value;
         const dmg = res === 'damaged' ? num($('#dc', box).value) || 0 : 0;
         const lf = lateDays ? num($('#lf', box)?.value) || 0 : 0;
-        return { res, dmg, lf, total: dmg + lf };
+        const back = Object.fromEntries($$('[data-ab]', box).map((x) => [x.dataset.ab, Number($('.stepr b', x).textContent)]));
+        const miss = (b.acc || []).filter((a) => back[a.id] < a.qty).map((a) => ({ name: a.name, qty: a.qty - back[a.id] }));
+        const af = miss.length ? num($('#ac', box)?.value) || 0 : 0;
+        return { res, dmg, lf, af, back, miss, total: dmg + lf + af };
       };
       const calc = () => {
         const v = vals();
         $('#dmg', box).hidden = v.res !== 'damaged';
+        if ($('#am', box)) $('#am', box).hidden = !v.miss.length;
         const fromIns = Math.min(v.total, Math.max(0, m.insHeld));
         const back = Math.max(0, m.insHeld - fromIns), debt = Math.max(0, v.total - fromIns);
         $('#calc', box).innerHTML = `<div><span>التأمين اللي معانا</span><b>${money(m.insHeld, s.currency)}</b></div>
-          ${v.total ? `<div><span>الخصم${v.lf && v.dmg ? ' (تصليح + تأخير)' : v.lf ? ' (تأخير)' : ''}</span><b style="color:var(--bad)">− ${money(v.total, s.currency)}</b></div>` : ''}
+          ${v.total ? `<div><span>الخصم${((x) => (x ? ` (${x})` : ''))([v.dmg && 'تصليح', v.lf && 'تأخير', v.af && 'ناقص'].filter(Boolean).join(' + '))}</span><b style="color:var(--bad)">− ${money(v.total, s.currency)}</b></div>` : ''}
           <div class="is-big"><span>يترد للعميلة</span><b>${money(back, s.currency)}</b></div>
           ${debt ? `<div class="is-big is-due"><span>لسه عليها (أكتر من التأمين)</span><b>${money(debt, s.currency)}</b></div>` : ''}
           ${m.due ? `<div class="is-due"><span>وكمان باقي إيجار</span><b>${money(m.due, s.currency)}</b></div>` : ''}`;
         $('#rf-h', box).textContent = back ? `${money(back, s.currency)} هترجع لها` : 'مفيش حاجة هترجع';
       };
       box.addEventListener('input', calc); box.addEventListener('change', calc); calc();
+      box.addEventListener('click', (e) => {
+        const x = e.target.closest('[data-ab] [data-by]'); if (!x) return;
+        const row = x.closest('[data-ab]'), q0 = Number(row.dataset.q), n = Math.max(0, Math.min(q0, Number($('.stepr b', row).textContent) + Number(x.dataset.by)));
+        $('.stepr b', row).textContent = n; $('small', row).textContent = `رجع ${n} من ${q0}`; row.classList.toggle('is-bad', n < q0);
+        $('[data-by="-1"]', row).disabled = !n; $('[data-by="1"]', row).disabled = n >= q0; calc();
+      });
       $('[data-ok]', box).onclick = () => {
         const v = vals();
         if (v.res === 'damaged' && !$('#dn', box).value.trim()) { toast('اكتبي إيه اللي حصل للفستان', 'bad'); $('#dn', box).focus(); return; }
-        const notes = [v.res === 'damaged' ? $('#dn', box).value.trim() : '', v.lf ? `غرامة تأخير ${days(lateDays)}` : ''].filter(Boolean).join(' + ');
-        done({ result: v.res, deduction: v.total, note: notes, dressStatus: v.res === 'damaged' ? $('#ds', box).value : null, refund: $('#rf', box).checked, method: $('#mm', box).value });
+        const notes = [v.res === 'damaged' ? $('#dn', box).value.trim() : '', v.lf ? `غرامة تأخير ${days(lateDays)}` : '', v.miss.length ? `ناقص: ${accText(v.miss)}` : ''].filter(Boolean).join(' + ');
+        done({ result: v.res, deduction: v.total, note: notes, dressStatus: v.res === 'damaged' ? $('#ds', box).value : null, refund: $('#rf', box).checked, method: $('#mm', box).value, acc: v.back });
       };
       $('[data-no]', box).onclick = () => done(null);
     });
@@ -565,16 +670,18 @@ async function detail(el, b0, q, navigate) {
       .filter((k) => (k === 'refund' ? can('booking.cancel') : k === 'ins_out' ? can('booking.handover') : true));
     const def = kindDefault || (m.due ? (sale ? 'sale' : 'rent') : m.debt ? 'damage' : m.insMissing && b.status !== 'returned' ? 'ins_in' : kinds[0]);
     const guess = (k) => ({ rent: m.due, sale: m.due, ins_in: m.insMissing, damage: m.debt, ins_out: Math.max(0, m.insHeld) }[k] || '');
+    // متقسّط: المقترح هو القسط اللي عليه الدور
+    const ni = nextInst(b, m.due, today()), first = (k) => (ni && (k === 'rent' || k === 'sale') ? ni.amount : guess(k));
     const r = await modal(`<h3 class="modal__t">سجّلي دفعة</h3>
       <div class="fgrid">
         <div class="f f--full"><label for="pk">النوع</label><select class="in" id="pk">${kinds.map((k) => `<option value="${k}"${k === def ? ' selected' : ''}>${PAY[k]}${['ins_out', 'refund'].includes(k) ? ' (فلوس خارجة)' : ''}</option>`).join('')}</select></div>
-        ${moneyIn('pa', guess(def), 'المبلغ')}
+        ${moneyIn('pa', first(def), 'المبلغ', ni ? `القسط ${money(ni.amount, s.currency)} من ${money(m.due, s.currency)}` : '')}
         <div class="f"><label for="mm">إزاي</label>${methodSel()}</div>
         <div class="f f--full"><label for="pn">ملاحظة</label><input class="in" id="pn" placeholder="اختياري"></div>
       </div>
       <div class="modal__acts" style="margin-top:16px"><button class="btn btn--gold" data-ok>${icon('check')}سجّلي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
     (box, done) => {
-      $('#pk', box).onchange = (e) => { $('#pa', box).value = guess(e.target.value); };
+      $('#pk', box).onchange = (e) => { $('#pa', box).value = first(e.target.value); };
       $('[data-ok]', box).onclick = () => {
         const a = num($('#pa', box).value), k = $('#pk', box).value;
         if (!a) { toast('اكتبي المبلغ', 'bad'); return; }
@@ -610,25 +717,36 @@ async function detail(el, b0, q, navigate) {
     });
     if (!r) return;
     await cancel(b, r);
+    notify('cancel', { no: b.no, code: b.dressCode, day: b.pickup, id: b.id });
     toast('الحجز اتلغى');
     cur = await paint();
+    if (canWait()) await freedModal(b.dressId, b.dressCode);
   }
 
-  el.addEventListener('click', (e) => {
+  el.addEventListener('click', async (e) => {
+    if (await taskClick(e) || await autoClick(e, b)) return;
     const t = e.target.closest('button'); if (!t) return;
     if (!t.dataset.msg) fresh = false;
     if (t.dataset.msg) message(t.dataset.msg);
     else if (t.id === 'deliver') doDeliver();
     else if (t.id === 'receive') doReceive();
+    else if (t.id === 't-fit' || t.id === 't-alt') taskModal(t.id === 't-fit' ? 'fit' : 'alt', { b });
+    else if (t.id === 'sign') { if (await signFlow(b.id)) await quiet(); }
     else if (t.id === 'pay') doPay();
+    else if (t.id === 'plan') { try { if (await planModal(b, cur.m, s)) await quiet(); } catch (x) { toast(x.message, 'bad'); } }
     else if (t.id === 'pay-debt') doPay('damage');
     else if (t.id === 'cancel') doCancel();
     else if (t.id === 'print') printReceipt(b).catch((err) => toast(err.message, 'bad'));
   });
+  // توقيع من الموبايل، أو بروفة خلصت، أو رسالة اتبعتت: الصفحة بتتحدث في مكانها
+  const quiet = async () => { const y = scrollY; cur = await paint(); el.querySelectorAll('.st').forEach((n) => n.classList.remove('st')); scrollTo(0, y); };
+  let tm;
+  const off = onChange((n) => { if (['tasks', 'bookings', 'payments', 'msgs'].includes(n)) { clearTimeout(tm); tm = setTimeout(() => { if (el.isConnected && !$('#modal').open) quiet(); }, 300); } });
   // جاية من زرار "سلّمي" أو "استلمي" في القايمة: نفتح النافذة على طول
   const go = q.get('do');
   if (go) {
     history.replaceState(null, '', `#/booking/${b.id}`);
     if (can('booking.handover')) setTimeout(() => { if (!el.isConnected) return; if (go === 'deliver' && b.status === 'reserved') doDeliver(); if (go === 'receive' && b.status === 'out') doReceive(); }, 350);
   }
+  return () => { clearTimeout(tm); off(); };
 }
