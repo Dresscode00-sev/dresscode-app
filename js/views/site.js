@@ -4,6 +4,8 @@ import { db } from '../db.js';
 import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
 import { processPhoto, urlFor } from '../images.js';
 import { getGithub, saveGithub, enabled } from '../auth.js';
+import { settings } from '../store.js';
+import { onPub, pubLine, pubKick } from '../autopub.js';
 import { askPin } from '../lock.js';
 
 export const title = 'الموقع';
@@ -27,16 +29,16 @@ export async function render(el) {
   let dev = 'mobile';
   // مفتاح GitHub بيتحفظ متشفر لو الحماية متفعّلة
   let gh = await getGithub();
-  let timer;
+  let timer, offPub = null;
   const autosave = () => {
     clearTimeout(timer);
     $('#saved', el).innerHTML = '<span class="dirty-dot"></span>بحفظ…';
-    timer = setTimeout(async () => { await saveSite(s); $('#saved', el).innerHTML = `${icon('check')}اتحفظ على الجهاز، لسه متنشرش`; paintPublish(); }, 500);
+    timer = setTimeout(async () => { await saveSite(s); $('#saved', el).innerHTML = `${icon('check')}اتحفظ على الجهاز، ${(await settings()).pub.all ? 'وهينزل لوحده' : 'لسه متنشرش'}`; paintPublish(); }, 500);
   };
 
   el.innerHTML = `
   <div class="head">
-    <div><h1>الموقع</h1><p>أي حاجة تعدّليها هنا بتتحفظ على طول، وبتظهر للزباين لما تدوسي "انشري".</p></div>
+    <div><h1>الموقع</h1><p>أي حاجة تعدّليها هنا بتتحفظ على طول، ${(await settings()).pub.all ? 'وبتنزل للزباين لوحدها بعد دقيقتين تقريباً' : `وبتظهر للزباين لما تدوسي "انشري".${(await settings()).pub.days ? ' الأيام المحجوزة بتنزل لوحدها' : ''}`}.</p></div>
     <div class="head__acts"><a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a></div>
   </div>
   ${tabBar([['info', 'بيانات المحل', 'wa'], ['look', 'الشكل والكلام', 'phone'], ['offer', 'العروض', 'star'], ['pub', 'النشر', 'upload']])}
@@ -246,11 +248,12 @@ export async function render(el) {
 
   // ---------- النشر ----------
   async function paintPublish() {
-    const dirty = await db.meta('siteDirty', false), at = await db.meta('publishedAt', null);
+    const S = await settings(), dirty = await db.meta('siteDirty', false), at = await db.meta('publishedAt', null);
     const box = $('#publish', el);
     box.innerHTML = `
       <h2 class="sec" style="margin:0">${icon('upload')}النشر على الموقع</h2>
       ${dirty ? `<div class="callout"><span>${icon('info')}</span><span>في تعديلات محفوظة على الجهاز ولسه الزباين مش شايفينها.</span></div>` : `<p style="margin:0">${at ? `آخر نشر: ${new Date(at).toLocaleString('ar-EG-u-nu-latn')}` : 'لسه منشرتيش من البرنامج.'}</p>`}
+      <p class="hint" id="pub-auto" style="margin:0" role="status"></p>
       ${gh.locked ? `<div class="callout callout--dark"><span>${icon('lock')}</span><div><b>مفتاح GitHub متشفر.</b><br>اكتبي رقمك السري عشان تفتحيه وتنشري.</div><button class="btn btn--gold btn--sm" id="gh-un">${icon('key')}افتحي</button></div>`
       : gh.token ? `
         <button class="btn btn--gold" id="pub"${dirty ? '' : ''}>${icon('upload')}انشري دلوقتي</button>
@@ -265,10 +268,11 @@ export async function render(el) {
             <li>دوسي Generate token وانسخي المفتاح وحطيه هنا.</li>
           </ol></div></div>${ghForm()}`}
       <button class="btn btn--ghost btn--sm" id="dl" style="justify-self:start">${icon('download')}نزّلي ملفات البيانات بس</button>`;
+    offPub?.(); offPub = onPub((x) => { const p = $('#pub-auto', box); if (!p) return; const [k, t] = pubLine(S, x); p.textContent = `${S.pub.all ? 'كل التعديلات' : 'الأيام المحجوزة'} لوحدها: ${t}`; p.classList.toggle('bad', k === 'bad'); });
     $('#gh-save', box)?.addEventListener('click', async () => {
       gh.token = $('#gh-token', box).value.trim(); gh.owner = $('#gh-owner', box).value.trim(); gh.repo = $('#gh-repo', box).value.trim();
       const b = $('#gh-save', box); b.disabled = true; b.textContent = 'بجرّب المفتاح…';
-      try { await testConnection(gh); await saveGithub(gh); toast(enabled() ? 'تمام، البرنامج اتربط بالموقع والمفتاح اتحفظ متشفر' : 'تمام، البرنامج اتربط بالموقع'); paintPublish(); }
+      try { await testConnection(gh); await saveGithub(gh); pubKick(20e3); toast(enabled() ? 'تمام، البرنامج اتربط بالموقع والمفتاح اتحفظ متشفر' : 'تمام، البرنامج اتربط بالموقع'); paintPublish(); }
       catch (err) { toast(err.message, 'bad', 5000); b.disabled = false; b.textContent = 'اربطي'; }
     });
     $('#pub', box)?.addEventListener('click', async () => {
@@ -288,4 +292,5 @@ export async function render(el) {
     <button class="btn btn--dark" id="gh-save" style="justify-self:start">اربطي</button>`;
   paintPublish();
   $('#saved', el).innerHTML = (await db.meta('siteDirty', false)) ? '<span class="dirty-dot"></span>في تعديلات لسه متنشرتش' : 'الموقع محدّث';
+  return () => offPub?.();
 }

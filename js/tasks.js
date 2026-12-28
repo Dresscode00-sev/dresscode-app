@@ -2,7 +2,7 @@
 //   fit = بروفة: يوم وساعة.  alt = تعديل: المطلوب، ومين مسؤولة عنه، ولازم يخلص إمتى.
 // تعديل من غير حجز = تصليح في الفستان نفسه (رجع تالف مثلاً)، ولما يخلص الفستان بيرجع متاح.
 import { db, uid } from './db.js';
-import { log } from './store.js';
+import { log, markDays } from './store.js';
 import { user, can, canAny } from './auth.js';
 import { today, addDays } from './dates.js';
 
@@ -32,7 +32,7 @@ export async function doneTask(t, on = true) {
   const d = await db.get('dresses', t.dressId);
   const left = (await db.all('tasks')).some((x) => x.dressId === t.dressId && !x.bookingId && !x.done && x.id !== t.id);
   if (d?.status !== 'alteration' || left) return null;
-  await db.edit('dresses', d.id, (x) => (x ? { ...x, status: 'available', updatedAt: Date.now() } : undefined)); await db.setMeta('siteDirty', true);
+  await db.edit('dresses', d.id, (x) => (x ? { ...x, status: 'available', updatedAt: Date.now() } : undefined)); await markDays();
   return d.code;
 }
 // التعديلات المكتوبة في فورم الحجز بتبقى مهمة لوحدها، آخرها قبل الاستلام بيوم

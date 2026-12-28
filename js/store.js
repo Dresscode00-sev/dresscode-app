@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = {
   // تشغيل وقفل كل حاجة من الإعدادات ← التحكم. sign: off / ask / must
   feat: { fit: true, acc: true, qr: true, plan: true, wait: true, sign: 'ask', req: false },
   idleDays: 90, // تقرير الفساتين: الفستان بيتحسب واقف بعد كام يوم
+  pub: { days: true, all: false }, // الموقع بيتحدّث لوحده: الأيام المحجوزة، وكل التعديلات (autopub.js)
   auto: AUTO_DEFAULT, // الرسايل اللي بتتبعت لوحدها (plan.js)
   methods: ['كاش', 'إنستاباي', 'فودافون كاش', 'تحويل بنكي'],
   // رسايل الواتساب: الكلام اللي بين {} البرنامج بيحط مكانه البيانات الحقيقية
@@ -102,7 +103,7 @@ export async function settings() {
   if (s.currency) s.currency = String(s.currency).replace(/[<>&"'`]/g, '').trim(); // بتتكتب في كل الشاشات
   curNow = s.currency ||= DEFAULT_SETTINGS.currency;
   featNow = { ...DEFAULT_SETTINGS.feat, ...(s.feat || {}) };
-  return { ...structuredClone(DEFAULT_SETTINGS), ...s, feat: { ...featNow }, auto: mergeAuto(s.auto), templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
+  return { ...structuredClone(DEFAULT_SETTINGS), ...s, feat: { ...featNow }, auto: mergeAuto(s.auto), pub: { ...DEFAULT_SETTINGS.pub, ...(s.pub || {}) }, templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
 }
 export const DEFAULT_TEMPLATES = DEFAULT_SETTINGS.templates;
 export const saveSettings = (s) => db.setMeta('settings', s);
@@ -112,6 +113,12 @@ export async function site() {
   s.texts = { ...SITE.texts, ...s.texts };
   s.brand = { ...SITE.brand, ...s.brand, social: { ...SITE.brand.social, ...(s.brand?.social || {}) } };
   return s;
+}
+// حجز اتغير: لو الأيام بتنزل على الموقع لوحدها مايبقاش "تعديل مستني النشر"
+export async function markDays() {
+  const { pub } = await settings();
+  if (pub.days && await db.meta('publishedAt', null) && ((await db.meta('vault', null))?.gh || (await db.meta('github', null))?.token)) return;
+  await db.setMeta('siteDirty', true);
 }
 export async function saveSite(s) { await db.setMeta('site', s); await db.setMeta('siteDirty', true); }
 

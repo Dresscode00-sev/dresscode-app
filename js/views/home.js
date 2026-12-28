@@ -1,6 +1,7 @@
 import { esc, icon, countUp, stagger, still, $ } from '../ui.js';
 import { dresses, STATUSES, money, settings } from '../store.js';
 import { db, onChange } from '../db.js';
+import { pubState } from '../autopub.js';
 import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut, summary } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, rel } from '../dates.js';
@@ -90,6 +91,7 @@ export async function render(el) {
     ].filter(Boolean).map(([to, ic, l, c]) => `<a class="st ${c}" href="#/${to}"><i>${icon(ic)}</i>${l}</a>`).join('')}</nav>
     ${enabled() ? '' : `<a class="callout callout--dark st protect" href="#/staff"><span>${icon('shield')}</span><div><b>البرنامج مفتوح لأي حد ماسك الجهاز.</b><br>اعملي حساب بيوزر وباسورد، وبيه تدخلي من أي جهاز وتضيفي موظفين. صور البطايق كمان هتتشفر.</div><span class="btn btn--gold btn--sm">اعملي حساب</span></a>`}
 
+    ${can('site.edit') && pubState().st === 'bad' ? `<section class="callout callout--bad st" role="alert"><span>${icon('alert')}</span><div><b>الموقع مابيتحدّثش لوحده</b><br>${esc(pubState().err)} <a href="#/site">افتحي صفحة الموقع</a></div></section>` : ''}
     ${dbl.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>${dbl.length === 1 ? 'فستان محجوز مرتين في نفس الأيام' : `${dbl.length} فساتين محجوزين مرتين في نفس الأيام`}</b>
       <p style="margin:4px 0 8px">ده بيحصل لو جهازين عملوا حجز وهما من غير نت. افتحي الحجز وغيّري الفستان أو المعاد.</p>
       <div class="dbl__list">${dbl.map(([a, b]) => `<span>${esc(a.dressCode || '')}: <a href="#/booking/${a.id}">حجز #${a.no}</a> (${fmt(a.pickup, { day: 'numeric', month: 'short' })}) و <a href="#/booking/${b.id}">حجز #${b.no}</a> (${fmt(b.pickup, { day: 'numeric', month: 'short' })})</span>`).join('')}</div></div></section>` : ''}

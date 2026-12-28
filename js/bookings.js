@@ -8,7 +8,7 @@
 //   damage       تعويض تلف دفعته العميلة فوق التأمين
 //   refund       فلوس رجّعناها عند إلغاء الحجز
 import { db, uid } from './db.js';
-import { log, normalizePhone, settings, site, money, norm } from './store.js';
+import { log, normalizePhone, settings, site, money, norm, markDays } from './store.js';
 import { user, must, can } from './auth.js';
 import { nextBookingNo } from './cloud.js';
 import { today, addDays, overlaps, diffDays, fmt, rel, iso } from './dates.js';
@@ -164,7 +164,7 @@ async function step(id, want, make) {
     out.blockTo = blockEnd(out);
     return out;
   });
-  await db.setMeta('siteDirty', true); // الأيام المحجوزة بتظهر على الموقع
+  await markDays(); // الأيام المحجوزة بتظهر على الموقع
   return out;
 }
 
@@ -188,7 +188,7 @@ export async function saveBooking(b, { isNew, base = null } = {}) {
   }
   b.blockTo = blockEnd(b);
   await db.put('bookings', b);
-  await db.setMeta('siteDirty', true); // الأيام المحجوزة بتظهر على الموقع
+  await markDays(); // الأيام المحجوزة بتظهر على الموقع
   await log('booking', b.id, `${isNew ? 'حجز جديد' : 'تعديل حجز'} ${b.no} · ${b.dressCode}`);
   await syncDress(b.dressId);
   return b;
@@ -209,7 +209,7 @@ export async function syncAll() {
 }
 async function setDressStatus(dressId, status) {
   await db.edit('dresses', dressId, (d) => (d ? { ...d, status, autoStatus: true, updatedAt: Date.now(), ...(status === 'sold' ? { visible: false } : {}) } : undefined));
-  await db.setMeta('siteDirty', true);
+  await markDays();
 }
 
 // التسليم: العميلة بتاخد الفستان

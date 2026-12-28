@@ -24,8 +24,9 @@ import { onChange, db } from './db.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 import { readCode } from './qr.js';
 import { today } from './dates.js';
+import { initAutoPub } from './autopub.js';
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -330,7 +331,7 @@ async function start() {
   if (enabled() && !user()) forgetAdmin();
   await initCloud();
   onCloud(paintSync);
-  initAuto(); initAutoBackup(); initPush();
+  initAuto(); initAutoPub(); initAutoBackup(); initPush();
   document.getElementById('sync')?.addEventListener('click', () => syncNow());
   for (const id of ['me', 'me-top']) { const b = document.getElementById(id); if (b) b.addEventListener('click', () => navigate('me')); else meBtn(id); }
   addEventListener('hashchange', route);

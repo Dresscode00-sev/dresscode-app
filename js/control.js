@@ -8,6 +8,7 @@ import { waSupported, onWa, canQueue } from './wa.js';
 import { connected } from './cloud.js';
 import { mountBackup } from './autobackup.js';
 import { mountPush } from './push.js';
+import { onPub, pubLine, pubKick } from './autopub.js';
 
 const FEATS = [
   ['fit', 'البروفات والتعديلات', 'ميعاد البروفة، والمطلوب في الفستان ومين مسؤولة عنه', '#/tasks'],
@@ -36,6 +37,12 @@ export function ctlView(s, full) {
     <p class="hint" style="margin:0">تقدري توقّفي رسالة واحدة من صفحة الحجز، أو توقّفي الكل لعميلة من صفحتها. مبلغ التلف عمره ما بيتبعت لوحده.</p>
   </section>
   <div class="stack"><section class="card st stack" style="gap:12px">
+    <h2 class="sec" style="margin:0">${icon('upload')}الموقع بيتحدّث لوحده</h2>
+    ${tg('data-pub="days"', s.pub.days, 'الأيام المحجوزة', 'أي حجز أو إلغاء بينزل بعد دقيقتين تقريباً، والفستان اللي اتباع أو اتلف بيختفي')}
+    ${tg('data-pub="all"', s.pub.all, 'الصور والأسعار والكلام كمان', 'مقفول: بيستنوا لما تراجعيهم وتدوسي "انشري"')}
+    <div id="c-pub"></div>
+  </section>
+  <section class="card st stack" style="gap:12px">
     <h2 class="sec" style="margin:0">${icon('sliders')}شغل المحل</h2>
     ${FEATS.map(([k, b, h]) => tg(`data-feat="${k}"`, s.feat[k], b, h)).join('')}
     <div class="f"><span class="lbl">توقيع العميلة على الشاشة</span><div class="pick" role="radiogroup" aria-label="توقيع العميلة">${[['off', 'مقفول'], ['ask', 'اختياري'], ['must', 'إجباري قبل التسليم']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${s.feat.sign === v}" data-sign-m="${v}">${l}</button>`).join('')}</div></div>
@@ -54,15 +61,17 @@ export function mountCtl(body, s, full, shop) {
   const wa = (st) => { last = st; const w = $('#c-wa', body); if (!w || !st) return;
     w.innerHTML = !waSupported() ? '' : !canQueue() ? `<div class="range-msg is-bad" style="margin:0">${icon('alert')}<span>محتاجة آخر نسخة من برنامج الكمبيوتر.</span></div>`
       : st.linked ? '' : `<div class="range-msg is-bad" style="margin:0">${icon('alert')}<span>الواتساب لسه مش مربوط، فمفيش حاجة هتتبعت. <a href="#/settings?t=msgs" data-go="msgs">اربطيه</a></span></div>`; };
-  const off = onWa(wa);
+  const paintPub = () => { const w = $('#c-pub', body); if (!w) return; const [k, t] = pubLine(s); w.innerHTML = `<div class="range-msg${k === 'bad' ? ' is-bad' : k === 'ok' ? ' is-ok' : ''}" style="margin:0" role="status">${icon(k === 'bad' ? 'alert' : k === 'ok' ? 'check' : 'info')}<span></span></div>`; $('span', w).textContent = t; };
+  const offP = onPub(paintPub), offW = onWa(wa), off = () => { offP(); offW(); };
   const change = async (e) => {
     const t = e.target, D = t.dataset;
-    if (!('auto' in D || 'kind' in D || 'kopt' in D || 'an' in D || 'feat' in D)) return;
+    if (!('auto' in D || 'kind' in D || 'kopt' in D || 'an' in D || 'feat' in D || 'pub' in D)) return;
     const cur = await settings();
     if (D.auto) { s.auto = await setAuto(t.checked ? { on: true } : { on: false }); toast(t.checked ? 'اشتغلت. الحجوزات الجديدة هيوصلها تأكيد' : 'وقفت، ومفيش رسالة هتتبعت لوحدها'); re(); return; }
     if (D.kind) { cur.auto.kinds[D.kind].on = t.checked; s.auto = await setAuto({ kinds: cur.auto.kinds }); toast('اتحفظ'); re(); return; }
     if (D.kopt) { const [k, o] = D.kopt.split('.'); cur.auto.kinds[k][o] = Number(t.value); s.auto = await setAuto({ kinds: cur.auto.kinds }); toast('اتحفظ'); return; }
     if (D.an) { s.auto = await setAuto({ [D.an]: Number(t.value) }); toast('اتحفظ'); return; }
+    if (D.pub) { cur.pub[D.pub] = t.checked; s.pub = cur.pub; await saveSettings(cur); pubKick(5000); paintPub(); toast(D.pub === 'all' && t.checked ? 'اتحفظ. أي تعديل هيظهر للزباين لوحده' : 'اتحفظ'); return; }
     if (D.feat) { cur.feat[D.feat] = t.checked; s.feat = cur.feat; await saveSettings(cur); toast(D.feat === 'req' ? 'اتحفظ. انشري الموقع عشان التغيير يظهر' : t.checked ? 'اشتغلت' : 'اتقفلت'); }
   };
   const click = async (e) => {

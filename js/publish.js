@@ -73,7 +73,7 @@ export async function build() {
       });
     }
     out.push({
-      code: d.code, name: d.name || '', type: d.type, sizes: sortSizes(d.sizes || []), color: d.color || '',
+      id: d.id, code: d.code, name: d.name || '', type: d.type, sizes: sortSizes(d.sizes || []), color: d.color || '',
       visible: true, forSale: !!d.forSale,
       // الأسعار مقفولة في الموقع؟ مابتطلعش في الملف أصلاً (الملف أي حد يقدر يفتحه)
       price: prices ? d.rentPrice ?? null : null, salePrice: prices && d.forSale ? d.salePrice ?? null : null,
@@ -109,6 +109,7 @@ export async function build() {
 
 async function gh(cfg, path, opt = {}) {
   const r = await fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}${path}`, {
+    cache: 'no-store', // من غيره المتصفح ممكن يرجّع آخر حالة للمستودع من دقيقة فاتت
     ...opt,
     headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${cfg.token}`, 'X-GitHub-Api-Version': '2022-11-28', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) },
   });
@@ -125,7 +126,48 @@ export async function testConnection(cfg) {
   return repo;
 }
 
-export async function publish(cfg, onStep = () => {}) {
+// نشرة واحدة في المرة (الزرار والنشر اللي لوحده)
+let line = Promise.resolve();
+const inLine = (fn) => { const p = line.then(fn); line = p.catch(() => {}); return p; };
+
+// ---------- الأيام المحجوزة بس ----------
+export async function daysOf(S) {
+  const out = [];
+  for (const d of await dresses()) out.push({ id: d.id, code: d.code, off: d.status === 'sold' || d.status === 'damaged', show: !!d.visible, booked: await bookedRanges(d.id, S) });
+  return out;
+}
+// اليوم بيعدّي لوحده: فترة بدأت امبارح أو من شهر نفس الحاجة، فمابتتحسبش تغيير
+const same = (a, b, t) => { const k = (l) => JSON.stringify((l || []).filter((r) => r[1] >= t).map(([x, y]) => [x < t ? t : x, y > addDays(t, 600) ? '~' : y])); return k(a) === k(b); };
+// live: فساتين الموقع دلوقتي. مابنلمسش غير الأيام والظهور: أي تعديل تاني مستني النشر بيفضل مستني
+export function mergeDays(live, list, t = today()) {
+  let changed = false; const seen = new Set();
+  const rows = live.map((x) => {
+    const d = list.find((y) => x.id && y.id === x.id) || list.find((y) => !x.id && y.code === x.code);
+    if (!d) { if (!x.id || x.visible === false) return x; changed = true; return { ...x, visible: false }; } // اتمسح من البرنامج
+    seen.add(d.id);
+    const visible = d.off ? false : x.visible !== false || d.show;
+    if ((x.visible !== false) === visible && same(x.booked, d.booked, t)) return x;
+    changed = true; return { ...x, visible, booked: d.booked };
+  });
+  return { rows, changed, missing: list.filter((d) => d.show && !d.off && !seen.has(d.id)).length };
+}
+export const publishDays = (cfg, list) => inLine(async () => {
+  must('site.edit');
+  const branch = cfg.branch || 'main', ref = await gh(cfg, `/git/ref/heads/${branch}`), at = ref.object.sha;
+  const f = await gh(cfg, `/contents/data/dresses.json?ref=${at}`);
+  const live = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g, '')), (c) => c.charCodeAt(0))));
+  if (!Array.isArray(live.dresses)) throw new Error('ملف الفساتين على الموقع مش مفهوم. انشري مرة بإيدك');
+  const { rows, changed, missing } = mergeDays(live.dresses, list);
+  if (!changed) return { changed, missing };
+  const base = await gh(cfg, `/git/commits/${at}`);
+  const tree = await gh(cfg, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: base.tree.sha, tree: [{ path: 'data/dresses.json', mode: '100644', type: 'blob', content: JSON.stringify({ ...live, updated: new Date().toISOString(), dresses: rows }, null, 2) + '\n' }] }) });
+  const c = await gh(cfg, '/git/commits', { method: 'POST', body: JSON.stringify({ message: 'تحديث الأيام المحجوزة من البرنامج', tree: tree.sha, parents: [at] }) });
+  await gh(cfg, `/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: c.sha }) });
+  return { changed, missing };
+});
+
+export const publish = (cfg, onStep = () => {}) => inLine(() => publishAll(cfg, onStep));
+async function publishAll(cfg, onStep) {
   must('site.edit');
   // قبل التجهيز: أي تعديل يحصل واحنا بننشر بيفضل متعلّم إنه لسه متنشرش
   await db.setMeta('siteDirty', false);
