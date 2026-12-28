@@ -2,7 +2,7 @@
 import { esc, icon, $, stagger, still, modal, toast, confirmBox } from '../ui.js';
 import { db, onChange } from '../db.js';
 import { accessories, saveAcc, deleteAcc, freeOf, missingOf, settleMissing, ACC_TYPES } from '../acc.js';
-import { settings, money } from '../store.js';
+import { settings, money, num } from '../store.js';
 import { can } from '../auth.js';
 import { today } from '../dates.js';
 
@@ -25,11 +25,11 @@ export async function render(el) {
     const r = await modal(`<h3 class="modal__t">${icon('crown')} ${a ? 'تعديل إكسسوار' : 'إكسسوار جديد'}</h3><div class="fgrid">
       <div class="f f--full"><label for="ac-n">الاسم</label><input class="in" id="ac-n" maxlength="60" placeholder="مثلاً: طرحة دانتيل طويلة" value="${esc(a?.name || '')}"></div>
       <div class="f f--full"><label for="ac-t">النوع</label><input class="in" id="ac-t" maxlength="30" list="ac-l" value="${esc(a?.type || '')}"><datalist id="ac-l">${ACC_TYPES.map((t) => `<option>${t}</option>`).join('')}</datalist></div>
-      <div class="f"><label for="ac-q">عندك كام قطعة</label><input class="in" type="number" min="0" max="999" inputmode="numeric" id="ac-q" value="${a?.qty ?? 1}"></div>
+      <div class="f"><label for="ac-q">عندك كام قطعة</label><input class="in" inputmode="numeric" id="ac-q" value="${a?.qty ?? 1}"></div>
       <div class="f"><label for="ac-p">سعر زيادة <span class="hint">فاضي = مع الفستان</span></label><div class="money"><input class="in" inputmode="numeric" id="ac-p" value="${a?.price || ''}"><em>${s.currency}</em></div></div></div>
       <div class="modal__acts" style="margin-top:16px"><button class="btn btn--gold" data-ok>${icon('check')}احفظي</button>${a ? '<button class="btn btn--ghost" data-del style="color:var(--bad)">امسحي</button>' : ''}<button class="btn btn--ghost" data-no>لأ</button></div>`,
     (box, done) => {
-      $('[data-ok]', box).onclick = () => { const name = $('#ac-n', box).value.trim(), qty = Math.max(0, Math.min(999, parseInt($('#ac-q', box).value, 10) || 0)); if (!name) { toast('اكتبي الاسم', 'bad'); return; } if (!qty && !a) { toast('اكتبي العدد', 'bad'); return; } done({ name, type: $('#ac-t', box).value.trim(), qty, price: Math.max(0, parseInt($('#ac-p', box).value, 10) || 0) || null }); };
+      $('[data-ok]', box).onclick = () => { const name = $('#ac-n', box).value.trim(), qty = Math.max(0, Math.min(999, Math.round(num($('#ac-q', box).value) || 0))); if (!name) { toast('اكتبي الاسم', 'bad'); return; } if ((!qty && !a) || !$('#ac-q', box).value.trim()) { toast('اكتبي العدد', 'bad'); return; } done({ name, type: $('#ac-t', box).value.trim(), qty, price: Math.round(num($('#ac-p', box).value) || 0) || null }); };
       if (a) $('[data-del]', box).onclick = () => done('del');
       $('[data-no]', box).onclick = () => done(null);
     });

@@ -8,6 +8,7 @@
 // - تمن الشرا بيترفع لوحده (dcost)، والسيرفر مبيدّيهوش غير للي معاها صلاحيته.
 // - الأصل الكامل للصورة بيفضل على الجهاز اللي اتصورت منه (عشان مساحة السحابة)، والأجهزة التانية بتاخد أكبر نسخة.
 import { db, STORES, NEW_STORES, LOCAL_META, onChange } from './db.js';
+import { flat, mergeRec, mergeDeep, sameVal } from './merge.js';
 import { adminStore, hasAdmin, toEmail, toUser } from './remember.js';
 import * as A from './auth.js';
 import { DEV } from './dev.js';
@@ -52,6 +53,10 @@ export function msg(e) {
   if (/Invalid API key|No API key|JWT/i.test(m)) return 'المفتاح (anon key) غلط';
   return m || 'حصلت مشكلة';
 }
+// النت هو السبب (مش السطر نفسه): الدورة كلها بتقف وتكمل بعدين. "Load failed" هي نفس الرسالة على الآيفون
+const netErr = (e) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|fetch failed|JWT|timeout/i.test(e?.message || '') || [502, 503, 504].includes(Number(e?.status || e?.statusCode));
+// ملحوظة لازم اللي فاتحة البرنامج تشوفها (main.js بيطلعها)
+const tell = (note) => set({ note, noteAt: Date.now() });
 const denied = (e) => e && (e.code === '42501' || /row-level security|permission denied|not allowed/i.test(e.message || ''));
 
 function lib() {
@@ -67,6 +72,13 @@ async function client() {
   const L = await lib();
   sb = L.createClient(cfg.url, cfg.key, { auth: { storageKey: 'dc.sb', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   return sb;
+}
+// الخروج من حساب السيرفر على الجهاز ده. من غير نت المكتبة بتفضل تحاول نص دقيقة وبتسيب الجلسة مكانها، فبنمسحها إحنا
+let outN = 0;
+async function leaveServer() {
+  const n = ++outN;
+  if (navigator.onLine) await Promise.race([sb.auth.signOut({ scope: 'local' }).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  if (n === outN && !A.user()) localStorage.removeItem('dc.sb');
 }
 async function save() { await db.putRemote('meta', { key: 'cloud', value: cfg }); }
 
@@ -84,6 +96,8 @@ async function whoami() {
   if (!data) { const s = await shopStatus(); blocked = s === 'pending' || s === 'suspended' ? s : null; return null; }
   blocked = null;
   if (!data.active) return null;
+  // حساب محل تاني (نسخة احتياطي قديمة، أو الجهاز اتنقل من محل لمحل): مفيش رفع ولا تنزيل ولا مسح
+  if (cfg.shopId && data.shop_id !== cfg.shopId) throw new Error('الحساب ده مربوط بمحل تاني، فالمزامنة واقفة والبيانات على الجهاز زي ما هي');
   return { uid: data.user_id, shopId: data.shop_id, staffId: data.staff_id, role: data.role, perms: data.perms || [], kind: data.kind };
 }
 const readsCost = (a) => a && (a.role === 'owner' || a.perms.includes('dress.cost'));
@@ -121,7 +135,7 @@ async function removeFolder(bucket, folder) {
 }
 
 // ---------- تحويل سجل الجهاز لسطر على السيرفر والعكس ----------
-async function toRows(store, id, rec) {
+async function toRows(store, id, rec, cost = true) {
   const S = cfg.shopId;
   const row = (st2, k, data) => ({ shop_id: S, store: st2, id: k, data, deleted: data == null });
   if (store === 'meta') {
@@ -136,25 +150,25 @@ async function toRows(store, id, rec) {
     if (store === 'photos') await removeFolder('photos', `${S}/${id}`);
     if (store === 'idcards') { try { await sb.storage.from('private').remove([`${S}/idcards/${id}`]); } catch { /* */ } }
     const rows = [row(store, id, null)];
-    if (store === 'dresses' && A.can('dress.cost')) rows.push(row('dcost', id, null));
+    if (store === 'dresses' && readsCost(acct)) rows.push(row('dcost', id, null));
     return rows;
   }
   if (store === 'dresses') {
-    const { cost, ...rest } = rec;
-    const rows = [row('dresses', id, rest)];
-    if (A.can('dress.cost')) rows.push(row('dcost', id, { cost: cost ?? null }));
+    const rows = [row('dresses', id, noCost(rec))];
+    // تمن الشرا بيترفع بس لو اتغير على الجهاز ده (ممكن يكون لسه مانزلش هنا، ومينفعش نمسحه)
+    if (cost && readsCost(acct)) rows.push(row('dcost', id, { cost: rec.cost ?? null }));
     return rows;
   }
   if (store === 'photos') {
     const packed = await packPhoto(rec, `${S}/${id}`);
     const up = Object.fromEntries(Object.entries(packed.versions).map(([w, v]) => [w, v.$f]));
-    if (JSON.stringify(up) !== JSON.stringify(rec._up || {})) await db.putRemote('photos', { ...rec, _up: up });
+    if (JSON.stringify(up) !== JSON.stringify(rec._up || {})) await db.patchRemote('photos', id, (p) => ({ ...p, _up: up }));
     return [row('photos', id, packed)];
   }
   if (store === 'idcards') {
     if (rec.blob) return null; // لسه متشفرتش: تستنى
     const path = `${S}/idcards/${id}`;
-    if (!rec._up) { await upload('private', path, new Blob([rec.data]), 'application/octet-stream'); await db.putRemote('idcards', { ...rec, _up: path }); }
+    if (!rec._up) { await upload('private', path, new Blob([rec.data]), 'application/octet-stream'); await db.patchRemote('idcards', id, (c) => ({ ...c, _up: path })); }
     const { data, _up, ...rest } = rec;
     return [row('idcards', id, { ...rest, data: { $f: path } })];
   }
@@ -185,80 +199,153 @@ async function fromRow(store, id, d) {
 }
 
 // ---------- الرفع ----------
-async function done(it) { const cur = await db.get('outbox', it.k); if (cur && cur.at === it.at) await db.delRemote('outbox', it.k); }
-async function revert(it) {
-  const { data } = await sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).eq('store', it.store).eq('id', it.id).maybeSingle();
-  if (data && !data.deleted) await db.putRemote(it.store, await fromRow(it.store, it.id, data.data));
-  else if (!data && it.store !== 'meta') await db.delRemote(it.store, it.id);
+const noCost = ({ cost, ...r }) => r;
+const LABEL = { dresses: (r) => `فستان ${r?.code || ''}`, bookings: (r) => `حجز ${r?.no || ''}`, customers: (r) => `العميلة ${r?.name || ''}`, payments: () => 'حركة فلوس', photos: () => 'صورة', idcards: () => 'صورة بطاقة', tasks: () => 'مهمة', accessories: () => 'إكسسوار', requests: () => 'طلب', waits: () => 'قايمة الانتظار', msgs: () => 'رسالة', meta: () => 'الإعدادات' };
+const label = (store, r) => (LABEL[store]?.(r) || 'تعديل').trim();
+const serverRow = async (store, id) => {
+  const { data, error } = await sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).eq('store', store).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data;
+};
+// السيرفر رفض: الجهاز بيرجع لنسخة السيرفر. (لو السيرفر مردش، بنرمي الغلط ومبنمسحش حاجة)
+async function revert(it, rec) {
+  const data = await serverRow(it.store, it.id);
+  const back = data && !data.deleted ? await fromRow(it.store, it.id, data.data) : it.store === 'meta' ? undefined : null;
+  await db.settle(it, back);
+  if (it.store === 'meta' && (it.id === 'staff' || it.id === 'vault')) db.changed('meta-remote');
   db.changed(it.store);
-  set({ note: 'في تعديل اترفض من السيرفر لأنه محتاج صلاحية، ورجع زي ما كان' });
+  // الرسايل التلقائية بتتسجل لوحدها، فرفضها مش تعديل عملته اللي فاتحة
+  if (it.store !== 'msgs') tell(`${label(it.store, rec || it.base)}: التعديل محتاج صلاحية، ورجع زي ما كان`);
 }
-async function push() {
-  const box = (await db.all('outbox')).sort((a, b) => a.at - b.at);
-  for (const it of box) {
-    if (it.sid && it.sid !== acct.staffId) continue; // تعديل حد تاني: بيترفع لما هي تدخل
-    const rec = await db.get(it.store, it.id);
-    let rows;
-    try { rows = await toRows(it.store, it.id, rec); }
-    catch (e) { if (denied(e)) { await revert(it); await done(it); continue; } throw e; }
-    if (rows === null) continue;
-    if (rows.length) {
-      const { error } = await sb.from('records').upsert(rows, { onConflict: 'shop_id,store,id' });
-      if (error) { if (denied(error)) await revert(it); else throw error; }
-    }
-    await done(it);
+// بيدمج تعديل الجهاز مع اللي على السيرفر. rows فاضية = مفيش حاجة تترفع. rec = اللي المفروض يبقى على الجهاز بعدها
+async function merged(it, rec) {
+  const base = it.base, remote = await serverRow(it.store, it.id);
+  const cost = it.store !== 'dresses' || !base || !sameVal(base.cost ?? null, rec.cost ?? null);
+  if (!remote) return { rows: await toRows(it.store, it.id, rec, cost), rec };
+  if (it.store === 'meta') {
+    if (remote.deleted) return { rows: await toRows('meta', it.id, rec), rec };
+    const strip = (v) => { if (it.id !== 'github' || !v) return v; const { token, ...r } = v; return r; };
+    const value = mergeDeep(strip(base?.value), strip(rec.value), remote.data?.value);
+    const out = { key: it.id, value: it.id === 'github' && value ? { ...value, token: rec.value?.token || '' } : value };
+    return { rows: sameVal(value, remote.data?.value) ? [] : await toRows('meta', it.id, out), rec: out };
   }
+  if (remote.deleted) {
+    // اتمسح من جهاز تاني واحنا بنعدّله: المسح بيكسب، إلا فستان اتحجز أو خرج في نفس الوقت
+    const booked = it.store === 'dresses' && base?.status !== rec.status && ['booked', 'out'].includes(rec.status);
+    if (base && !booked) return { rows: [], rec: null };
+    return { rows: await toRows(it.store, it.id, rec, cost), rec };
+  }
+  const plain = it.store === 'dresses' ? noCost : (x) => x;
+  const data = base ? mergeRec(plain(base), plain(rec), remote.data) : plain(rec);
+  const out = it.store === 'dresses' ? { ...data, cost: rec.cost ?? null } : data;
+  const rows = (await toRows(it.store, it.id, out, cost)).filter((r) => r.store !== it.store || !sameVal(r.data, remote.data));
+  return { rows, rec: out };
+}
+// سطر وقع لسبب مش النت (مساحة السحابة خلصت مثلاً): بيستنى شوية ويتجرب تاني، والباقي بيكمل
+const held = new Map();
+async function push(only) {
+  const box = (await db.all('outbox')).filter((it) => !only || (it.store === 'meta' && it.id === only)).sort((a, b) => a.at - b.at);
+  const here = new Set(A.people().filter((u) => u.active !== false).map((u) => u.id));
+  let bad = null;
+  for (const it of box) {
+    // تعديل حد تاني: بيترفع لما هي تدخل. لو حسابها اتمسح أو وقف، صاحبة المحل بترفعه عشان مايضيعش
+    if (it.sid && it.sid !== acct.staffId && !(acct.role === 'owner' && here.size && !here.has(it.sid))) continue;
+    const h = held.get(it.k);
+    if (h && h.v === it.v && Date.now() < h.until) { bad = bad || h.e; continue; }
+    const rec = it.fz ? it.val : await db.get(it.store, it.id);
+    try {
+      let rows, after;
+      const mayWrite = !(it.store === 'meta' && (it.id === 'staff' || it.id === 'vault') && acct.role !== 'owner');
+      if ('base' in it && rec && mayWrite) ({ rows, rec: after } = await merged(it, rec));
+      else rows = await toRows(it.store, it.id, rec);
+      if (rows === null) continue;
+      if (rows.length) {
+        const { error } = await sb.from('records').upsert(rows, { onConflict: 'shop_id,store,id' });
+        if (error) throw error;
+      }
+      const diff = after !== undefined && !it.fz && !sameVal(after, rec);
+      const wrote = await db.settle(it, after !== undefined && (diff || it.fz) ? after : undefined);
+      if (wrote) { db.changed(it.store); if (it.store === 'meta' && (it.id === 'staff' || it.id === 'vault')) db.changed('meta-remote'); }
+      held.delete(it.k);
+    } catch (e) {
+      if (denied(e)) { await revert(it, rec); continue; }
+      if (netErr(e)) throw e;
+      const n = (h?.v === it.v ? h.n : 0) + 1;
+      const err = new Error(`${label(it.store, rec || it.base)} مقدرش يترفع: ${msg(e)}`);
+      held.set(it.k, { v: it.v, n, e: err, until: Date.now() + Math.min(15 * 60000, 20000 * 2 ** (n - 1)) });
+      bad = bad || err;
+    }
+  }
+  return bad;
 }
 
 // ---------- التنزيل ----------
 // نفس البيانات اللي على الجهاز بالظبط (غالباً تعديل الجهاز ده وراجع له): الشاشة مالهاش لازمة تترسم تاني
-const HAS_FILES = new Set(['photos', 'idcards']);
-const flat = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
-async function same(store, id, rec) {
-  if (HAS_FILES.has(store) || (store === 'meta' && id === 'visitPhoto')) return false;
-  const old = await db.get(store, id);
-  return !!old && flat(old) === flat(rec);
+const bare = ({ versions, original, _up, ...r }) => r;
+function sameRow(store, id) {
+  if (store === 'photos') return (old, rec) => flat(old._up) === flat(rec._up) && flat(bare(old)) === flat(bare(rec));
+  if (store === 'idcards') { const lite = ({ data, ...r }) => r; return (old, rec) => !!old.data && flat(lite(old)) === flat(lite(rec)); }
+  if (store === 'meta' && id === 'visitPhoto') return (old, rec) => flat(old.value?._up) === flat(rec.value?._up) && flat(bare(old.value || {})) === flat(bare(rec.value || {}));
+  return sameVal;
 }
-async function apply(r, pend, touched) {
+async function apply(r, touched) {
   if (r.store === 'dcost') {
-    if (pend.has('dresses:' + r.id)) return;
-    const d = await db.get('dresses', r.id);
     const cost = r.deleted ? null : r.data?.cost ?? null;
-    if (d) { if (d.cost !== cost) { await db.putRemote('dresses', { ...d, cost }); touched.add('dresses'); } }
-    else { cfg.costs = cfg.costs || {}; cfg.costs[r.id] = cost; }
+    if (await db.get('dresses', r.id)) {
+      const row = await db.get('outbox', 'dresses:' + r.id);
+      if (!row) { if (await db.costRemote(r.id, cost)) touched.add('dresses'); return; }
+      // عليه تعديل مستني: لو التعديل مالمسش التمن، التمن الجديد بيتكتب عليه وعلى أصله
+      if (row.base && await db.costRemote(r.id, cost, true)) touched.add('dresses');
+    } else { cfg.costs = cfg.costs || {}; cfg.costs[r.id] = cost; }
     return;
   }
-  if (!STORES.includes(r.store) || pend.has(r.store + ':' + r.id)) return;
-  if (r.store === 'meta' && LOCAL_META.has(r.id)) return;
-  if (r.deleted) await db.delRemote(r.store, r.id);
-  else {
-    const rec = await fromRow(r.store, r.id, r.data);
+  if (!STORES.includes(r.store) || (r.store === 'meta' && LOCAL_META.has(r.id))) return;
+  let rec = null;
+  if (!r.deleted) {
+    rec = await fromRow(r.store, r.id, r.data);
     // السطر لازم يبقى عليه رقمه زي ما هو على السيرفر (سطر بايظ ميوقفش المزامنة)
     if (!rec || typeof rec !== 'object') return;
     if (r.store !== 'meta') rec.id = r.id;
-    if (await same(r.store, r.id, rec)) return;
-    await db.putRemote(r.store, rec);
   }
-  touched.add(r.store);
+  if (await db.applyRemote(r.store, r.id, rec, sameRow(r.store, r.id))) touched.add(r.store);
+}
+const isTeam = (r) => r.store === 'meta' && (r.id === 'staff' || r.id === 'vault');
+// سطور مقدرتش تتحفظ (صورة بطاقة منزلتش، الجهاز مليان…): بتتجرب تاني كل دورة، لحد 30 مرة
+async function retryMissed(touched) {
+  const list = cfg.missed || {};
+  let ch = false;
+  for (const k of Object.keys(list)) {
+    const i = k.indexOf(':'), store = k.slice(0, i), id = k.slice(i + 1);
+    try { const r = await serverRow(store, id); if (r) await apply(r, touched); delete list[k]; ch = true; }
+    catch (e) { if (netErr(e)) throw e; if (++list[k] > 30) delete list[k]; ch = true; }
+  }
+  if (ch) { cfg.missed = list; await save(); }
 }
 async function pullFrom(cur, only) {
-  const pend = new Set((await db.all('outbox')).map((o) => o.k));
   const touched = new Set();
   let staffCh = false;
+  if (!only) await retryMissed(touched);
+  // بنرجع شوية لورا: حفظ بدأ قبل التاني وخلص بعده بياخد رقم أقدم، وكان ممكن يفوتنا. (اللي متغيرش مبيتكتبش تاني)
+  let from = only ? cur : Math.max(0, cur - 40);
   for (;;) {
-    let q = sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).gt('seq', cur).order('seq').limit(300);
+    let q = sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).gt('seq', from).order('seq').limit(300);
     if (only) q = q.eq('store', only);
     const { data, error } = await q;
     if (error) throw error;
     for (const r of data) {
       // سطر واحد بايظ (أو صورة بطاقة مش موجودة على السيرفر) ميوقفش المزامنة كلها: بيتساب ويكمل
-      let fresh = false;
-      try { const t = new Set(); await apply(r, pend, t); fresh = t.size > 0; t.forEach((x) => touched.add(x)); }
-      catch (e) { if (!navigator.onLine || /Failed to fetch|NetworkError/i.test(e?.message || '')) throw e; console.warn('سطر اتساب في المزامنة', r.store, r.id, e); set({ note: 'في حاجة على السيرفر مقدرتش تنزل، والباقي اتزامن عادي' }); }
-      if (r.store === 'meta' && (r.id === 'staff' || r.id === 'vault') && fresh) staffCh = true;
-      cur = r.seq;
+      const t = new Set();
+      try { await apply(r, t); t.forEach((x) => touched.add(x)); }
+      catch (e) {
+        if (netErr(e)) throw e;
+        console.warn('سطر اتساب في المزامنة', r.store, r.id, e);
+        const k = r.store + ':' + r.id;
+        if (r.seq > cur || only) { cfg.missed = { ...cfg.missed, [k]: cfg.missed?.[k] || 1 }; tell(`${label(r.store, r.data)} مقدرش ينزل على الجهاز ده، وهيتجرب تاني لوحده`); }
+      }
+      if (isTeam(r) && t.size) staffCh = true;
+      from = r.seq;
     }
-    if (!only) { cfg.cursors[acct.uid] = cur; await save(); }
+    if (!only && from > cur) { cur = from; cfg.cursors[acct.uid] = cur; await save(); }
     if (data.length < 300) break;
   }
   await save();
@@ -272,7 +359,12 @@ async function pull() {
     // حساب جديد على الجهاز ده: بيكمّل من آخر حتة، وبيجيب تمن الشرا لو مسموحله
     const start = Math.max(0, ...Object.values(cfg.cursors));
     cfg.cursors[acct.uid] = start;
-    if (start > 0 && readsCost(acct)) await pullFrom(0, 'dcost');
+  }
+  // أول مرة الحساب ده يبقى مسموحله بتمن الشرا (أو الصلاحية رجعتله): بينزّل كل الأتمان قبل ما يرفع أي حاجة
+  const reads = !!readsCost(acct);
+  if ((cfg.reads?.[acct.uid] || false) !== reads) {
+    if (reads && cfg.cursors[acct.uid] > 0) await pullFrom(0, 'dcost');
+    cfg.reads = { ...cfg.reads, [acct.uid]: reads }; await save();
   }
   // كان على نسخة أقدم ماتعرفش الأنواع الجديدة، فعدّى عليها: بيجيبها مرة واحدة من الأول
   if (cfg.stores !== 2) { if (cfg.cursors[acct.uid] > 0) for (const s of NEW_STORES) await pullFrom(0, s); cfg.stores = 2; await save(); }
@@ -283,6 +375,13 @@ async function counts() {
   const box = await db.all('outbox');
   const mine = box.filter((o) => !o.sid || o.sid === (acct?.staffId || A.user()?.id)).length;
   set({ pending: mine, waiting: box.length - mine });
+}
+
+// تعديلات لسه على الجهاز ده بس، وأصحابها (للخروج من الجهاز)
+export async function unsent() {
+  const box = await db.all('outbox');
+  const names = [...new Set(box.map((o) => o.sid).filter((x) => x && x !== A.user()?.id))].map((id) => A.people().find((u) => u.id === id)?.name || 'حساب اتمسح');
+  return { n: box.length, names };
 }
 
 // ---------- الدورة ----------
@@ -308,7 +407,12 @@ async function run() {
     // المزامنة العادية بتحصل في الخلفية من غير ما حاجة تلف قدام حد. العلامة بتظهر لو المزامنة كانت واقفة، أو لو طوّلت
     if (st.phase !== 'synced') set({ phase: 'syncing' });
     slow = setTimeout(() => set({ phase: 'syncing' }), 4000);
-    const work = async () => { await push(); await pull(); };
+    const work = async () => {
+      // اللي مترفعش مايمنعش التنزيل
+      const bad = await push();
+      await pull();
+      if (bad) throw bad;
+    };
     if (navigator.locks) await navigator.locks.request('dc-sync', work); else await work();
     await counts();
     clearTimeout(slow);
@@ -349,7 +453,7 @@ function peers(state) {
 let authHooked = false;
 const onLocked = (u) => {
   if (u || !sb || !connected()) return;
-  sb.auth.signOut({ scope: 'local' }).catch(() => {});
+  leaveServer();
   acct = null;
   if (chan) { sb.removeChannel(chan); chan = null; }
   set({ phase: 'login', error: '', peers: {} });
@@ -386,7 +490,7 @@ export async function initCloud() {
   try {
     await client();
     // البرنامج فتح مقفول: أي حساب سيرفر متساب من قبل كده بيتقفل لحد ما حد يدخل برقمه
-    if (A.enabled() && !A.user()) { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); set({ phase: 'login' }); }
+    if (A.enabled() && !A.user()) { leaveServer(); set({ phase: 'login' }); }
     else if (navigator.onLine) acct = await whoami();
   } catch { /* هيجرب تاني في الدورة */ }
   start();
@@ -433,7 +537,7 @@ async function stopped() {
   const { data: { session } } = await sb.auth.getSession();
   const u = A.user();
   if (!session || !u || u.role === 'owner' || u.cloud?.uid !== session.user.id) return;
-  set({ note: `حساب ${u.name} اتوقف من صاحبة المحل` });
+  tell(`حساب ${u.name} وقف، أو رقمه السري اتغير من جهاز تاني. لو الرقم الجديد مش شغال هنا، صاحبة المحل تدخل على الجهاز ده مرة وهو عليه نت`);
   await sb.auth.signOut().catch(() => {});
   A.lock();
 }
@@ -444,6 +548,11 @@ function team() {
   if (teamBusy) { teamAgain = true; return teamBusy; }
   teamBusy = syncTeam().catch((e) => set({ error: msg(e) })).finally(() => { teamBusy = null; if (teamAgain) { teamAgain = false; team(); } });
   return teamBusy;
+}
+// حساب سيرفر جديد لموظفة (auth.js: رقم سري جديد). null لو مفيش نت أو سحابة
+export async function newAccount(u) {
+  if (!connected() || !navigator.onLine || !acct) return null;
+  try { return await makeAccount(u); } catch { return null; }
 }
 async function makeAccount(u) {
   const L = await lib();
@@ -510,12 +619,16 @@ export async function createShop({ url, key, email, password, shopName }, before
     throw new Error(msg(e));
   }
   await save();
+  // حسابات سيرفر من محل قديم (نسخة احتياطي مثلاً) مالهاش مكان في المحل الجديد: بتتعمل من الأول
+  await A.dropClouds();
   acct = await whoami();
   await syncTeam();
   // كل اللي على الجهاز بيترفع (باسم صاحبة المحل)
   const sid = A.user().id;
+  for (const o of await db.all('outbox')) await db.delRemote('outbox', o.k);
   for (const s of STORES) {
     for (const r of await db.all(s)) {
+      if (r._up) { const { _up, ...rest } = r; await db.putRemote(s, rest); } // الملفات لازم تترفع في فولدر المحل الجديد
       const k = s === 'meta' ? r.key : r.id;
       if (s === 'meta' && LOCAL_META.has(k)) continue;
       await db.putRemote('outbox', { k: s + ':' + k, store: s, id: k, sid, at: Date.now() });
@@ -555,6 +668,7 @@ export async function refreshOwner(email, password) {
   try {
     acct = await whoami();
     if (!acct || acct.shopId !== cfg.shopId) return false;
+    await push('staff');
     await pull();
     return true;
   } finally { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); acct = null; }

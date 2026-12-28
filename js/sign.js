@@ -12,9 +12,10 @@ import { planRows } from './payplan.js';
 
 // الأقساط كنص واحد. من غير تقسيط = فاضي، عشان التوقيعات اللي قبلها تفضل سارية
 const planOf = (b) => (b.plan || []).filter((x) => Number(x.amount) > 0).map((x) => `${x.date}:${Number(x.amount)}`).sort().join('|');
-const snapOf = (b) => ({ plan: planOf(b), dress: b.dressId, price: Number(b.price) || 0, ins: Number(b.insurance) || 0, pickup: b.pickup, ret: b.ret || '' });
+const snapOf = (b) => ({ plan: planOf(b), dress: b.dressId, price: Number(b.price) || 0, ins: Number(b.insurance) || 0, pickup: b.pickup, ret: b.ret || '', cust: b.customerId || '', acc: (b.acc || []).map((a) => `${a.id}:${a.qty}`).sort().join('|') });
+const LATER = new Set(['cust', 'acc']); // اتضافوا بعدين: التوقيع القديم من غيرهم بيفضل ساري
 // مقارنة بند بند: السيرفر بيرجّع البيانات بترتيب تاني، فمقارنة النص كله كانت هتقول "اتعدل" وهو زي ما هو
-const same = (x, y) => !!x && Object.keys(y).every((k) => (x[k] ?? '') === (y[k] ?? ''));
+const same = (x, y) => !!x && Object.keys(y).every((k) => (LATER.has(k) && !(k in x)) || (x[k] ?? '') === (y[k] ?? ''));
 export const signed = (b) => !!b.sign?.d && same(b.sign.snap, snapOf(b));
 export const signStale = (b) => !!b.sign?.d && !signed(b);
 export const canSign = () => can('booking.handover') || can('booking.edit');
@@ -44,10 +45,10 @@ export async function signFlow(id) {
     ok.onclick = () => { const q = svg.getBoundingClientRect(); done({ d, w: Math.round(q.width), h: Math.round(q.height) }); };
   });
   if (!r) return false;
-  const now = await db.get('bookings', id); // ممكن يكون اتعدل من جهاز تاني وهي بتوقّع
+  const now = await db.get('bookings', id); if (!now) return false; // ممكن يكون اتعدل من جهاز تاني وهي بتوقّع
   if (!same(snapOf(now), snapOf(b))) { toast('الحجز اتعدل من جهاز تاني دلوقتي. راجعوه ووقّعوا تاني', 'bad', 5000); return false; }
-  now.sign = { ...r, at: Date.now(), name: c?.name || '', by: user()?.name || '', terms: sale ? '' : terms, snap: snapOf(now) }; now.updatedAt = Date.now();
-  await db.put('bookings', now); await log('booking', id, `العميلة وقّعت · حجز ${now.no}`);
+  const sign = { ...r, at: Date.now(), name: c?.name || '', by: user()?.name || '', terms: sale ? '' : terms, snap: snapOf(now) };
+  await db.edit('bookings', id, (cur) => (cur ? { ...cur, sign, updatedAt: Date.now() } : undefined)); await log('booking', id, `العميلة وقّعت · حجز ${now.no}`);
   toast('التوقيع اتحفظ مع العقد');
   return true;
 }

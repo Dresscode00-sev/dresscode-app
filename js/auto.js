@@ -13,7 +13,7 @@ import { isOpen } from './tasks.js';
 import { connected, cloudState, onCloud } from './cloud.js';
 import { enabled, user, can } from './auth.js';
 import { today, rel, iso } from './dates.js';
-import { waOn, canQueue, queueMsg, dropMsgs, waIds, onWaResult, onWa } from './wa.js';
+import { waOn, canQueue, queueMsg, dropMsgs, waIds, waReady, onWaResult, onWa } from './wa.js';
 import { DEV } from './dev.js';
 
 export const MST = { queued: ['مستنية', 'info'], sent: ['اتبعتت', 'ok'], manual: ['بعتيها بإيدك', 'ok'], failed: ['ماوصلتش', 'bad'], skipped: ['وقفتيها', 'mute'], cancelled: ['اتلغت', 'mute'] };
@@ -21,6 +21,19 @@ export const MST = { queued: ['مستنية', 'info'], sent: ['اتبعتت', 'o
 const HANDLED = new Set(['queued', 'sent', 'manual', 'failed', 'skipped']);
 export const isSender = (a) => a.on && a.dev === DEV;
 export const kindLabel = (k) => TEMPLATE_LABELS[k] || AUTO_KINDS.find((x) => x.k === k)?.label || k;
+
+// اللي اتبعت فعلاً من الكمبيوتر ده، متسجل على الجهاز نفسه: لو سطر الرسالة ضاع أو السيرفر رفضه مابتتبعتش تاني
+const LEDGER = 'dc.wasent';
+const ledger = () => { try { return JSON.parse(localStorage.getItem(LEDGER)) || {}; } catch { return {}; } };
+function sentHere(id) { const l = ledger(), old = Date.now() - 40 * 864e5; l[id] = Date.now(); for (const k of Object.keys(l)) if (l[k] < old) delete l[k]; try { localStorage.setItem(LEDGER, JSON.stringify(l)); } catch { /* المساحة مليانة */ } }
+// بصمة الرسالة: لو رقمها أو المواعيد اتغيروا وهي مستنية بتتكتب من جديد
+const mark = (s) => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+async function compose(x, D) {
+  const phone = normalizePhone(x.c?.phone || x.r?.phone);
+  const text = x.r ? await fillRequest(x.key, x.r) : await fillTemplate(x.key, x.b, x.c, await db.get('dresses', x.b.dressId), D.sum(x.b), x.task, x.inst);
+  return { phone, text, h: mark(phone + '|' + text) };
+}
+let pull = async () => {};
 
 const put = (o) => db.put('msgs', { ...o, day: o.day || today(), at: o.at || Date.now(), dev: DEV });
 
@@ -39,43 +52,50 @@ async function cycle() {
   busy = true;
   try {
     if (!canQueue() || (enabled() && !user())) return;
+    // الطابور الأول وبعدين السجلات: رسالة اتبعتت بين الاتنين ماتبانش إنها ضاعت
+    await pull();
+    const ids = new Set(await waIds());
     const s = await settings(), a = s.auto, D = await data();
     const mine = [...D.msgs.values()].filter((m) => m.st === 'queued' && m.dev === DEV);
-    if (!isSender(a)) { if (mine.length) { await dropMsgs(mine.map((m) => m.id)); for (const m of mine) await put({ ...m, st: 'cancelled' }); } return; }
+    if (!isSender(a)) { if (ids.size) await dropMsgs([...ids]); if (mine.length) { await dropMsgs(mine.map((m) => m.id)); for (const m of mine) await put({ ...m, st: 'cancelled' }); } return; }
     if (!fresh()) return;
-    const ids = new Set(await waIds());
     const now = Date.now();
+    // في الطابور وسجلها مش "مستنية" (اتوقفت من جهاز تاني، أو السيرفر رفض السطر)
+    const stray = [...ids].filter((id) => D.msgs.get(id)?.st !== 'queued');
+    if (stray.length) { await dropMsgs(stray); stray.forEach((id) => ids.delete(id)); }
     // اللي في الطابور ومالوش لازمة دلوقتي (الحجز اتلغى، الميعاد اتغير، النوع اتقفل): بيتشال قبل ما يتبعت
     const still = new Map(dueToday({ now, auto: a, ...D, debtOf: (b) => D.sum(b).debt, dueOf: (b) => D.sum(b).due }).map((x) => [x.id, x]));
     for (const m of mine) {
-      if (still.has(m.id) && ids.has(m.id)) continue;
+      if (still.has(m.id) && ids.has(m.id) && (!m.h || (await compose(still.get(m.id), D)).h === m.h)) continue;
       if (ids.has(m.id)) await dropMsgs([m.id]);
       else if (now - m.at < 60e3) continue; // لسه داخلة الطابور أو نتيجتها في السكة
       const n = { ...m, st: still.has(m.id) ? 'expired' : 'cancelled' }; await put(n); D.msgs.set(m.id, n);
     }
+    waReady();
     if (!waOn()) return;
+    const gone = ledger();
     let left = a.cap - [...D.msgs.values()].filter((m) => m.auto && m.day === today() && ['queued', 'sent', 'failed'].includes(m.st)).length;
     for (const x of still.values()) {
       if (left <= 0) break;
-      if (HANDLED.has(D.msgs.get(x.id)?.st)) continue;
-      const phone = normalizePhone(x.c?.phone || x.r?.phone), name = x.c?.name || x.r?.name || '';
+      if (HANDLED.has(D.msgs.get(x.id)?.st) || gone[x.id]) continue;
+      const { phone, text, h } = await compose(x, D), name = x.c?.name || x.r?.name || '';
       const rec = { id: x.id, key: x.key, b: x.b?.id || null, r: x.r?.id || null, name, auto: true };
       if (!validPhone(phone)) { await put({ ...rec, st: 'failed', err: 'رقم العميلة مش مظبوط' }); continue; }
-      const text = x.r ? await fillRequest(x.key, x.r) : await fillTemplate(x.key, x.b, x.c, await db.get('dresses', x.b.dressId), D.sum(x.b), x.task, x.inst);
       if (!text.trim()) continue;
       const r = await queueMsg({ id: x.id, to: phone, text, label: name, after: x.after, until: x.until });
       if (r?.error) break;
-      await put({ ...rec, st: 'queued', after: x.after }); left--;
+      await put({ ...rec, st: 'queued', after: x.after, h }); left--;
     }
   } catch (e) { console.warn('auto', e); } finally { busy = false; if (again) { again = false; autoKick(500); } }
 }
 async function result(r) {
+  if (r.ok) sentHere(r.id);
   const m = await db.get('msgs', r.id); if (!m || m.st === 'sent') return;
   await put({ ...m, st: r.ok ? 'sent' : r.expired ? 'expired' : 'failed', err: r.ok ? '' : r.error || '', at: r.at || Date.now(), day: iso(new Date(r.at || Date.now())) });
 }
 export function initAuto() {
   if (!canQueue()) return;
-  onWaResult(result);
+  pull = onWaResult(result);
   onChange((n) => { if (['bookings', 'tasks', 'customers', 'requests', 'meta', 'payments'].includes(n)) autoKick(2500); });
   let ph = ''; onCloud((s) => { if (s.phase !== ph) { ph = s.phase; if (ph === 'synced') autoKick(1500); } });
   let ws = ''; onWa((s) => { if (s.status !== ws) { ws = s.status; if (ws === 'open') autoKick(1500); } });
@@ -111,9 +131,9 @@ export async function upcoming(days = 7, only = null) {
       if (o.key === 'late' && b.status !== 'out') continue;
       // تذكير الرجوع بيظهر من دلوقتي على الحجز اللي لسه ماتسلّمش، في صفحته بس
       if (!needs(o, b.status) && !(only && b.status === 'reserved' && o.need === 'out')) continue;
+      const m = D.msgs.get(o.id);
       // التذكير التاني بالقسط: بيظهر بس لو القسط فات فعلاً
       if (o.key === 'inst' && o.id.endsWith('#2') && !m && o.inst >= t) continue;
-      const m = D.msgs.get(o.id);
       if (o.key === 'confirm' && !m && (b.createdAt < a.since || Date.now() > o.end)) continue;
       if (!m && o.to < t) continue;
       if (m ? !only && !['queued', 'skipped', 'expired', 'cancelled'].includes(m.st) : false) continue;

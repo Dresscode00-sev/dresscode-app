@@ -1,7 +1,7 @@
 import { labelsModal } from '../qr.js';
 import { feat } from '../store.js';
 import { esc, icon, stagger, toast, modal, still, $, $$ } from '../ui.js';
-import { dresses, STATUSES, statusOf, settings, saveDress, money } from '../store.js';
+import { dresses, STATUSES, statusOf, settings, saveDress, money, norm } from '../store.js';
 import { db, onChange } from '../db.js';
 import { thumb } from '../images.js';
 import { can } from '../auth.js';
@@ -58,9 +58,9 @@ export async function render(el) {
   }
 
   const list = () => {
-    const t = state.text.trim().toLowerCase(), pr = (d) => Number(d.rentPrice) || 0;
+    const t = norm(state.text), pr = (d) => Number(d.rentPrice) || 0;
     const r = all.filter((d) => (!state.type || d.type === state.type) && inStatus(d, state.status) &&
-      (!t || [d.code, d.name, d.color, ...(d.sizes || [])].some((v) => String(v || '').toLowerCase().includes(t))));
+      (!t || [d.code, d.name, d.color, ...(d.sizes || [])].some((v) => norm(v).includes(t))));
     if (state.sort === 'code') r.sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
     if (state.sort === 'high') r.sort((a, b) => pr(b) - pr(a));
     if (state.sort === 'low') r.sort((a, b) => (pr(a) || 1e9) - (pr(b) || 1e9));
@@ -77,7 +77,7 @@ export async function render(el) {
           ${d.visible ? '' : `<span class="dcard__hid" title="مش ظاهر على الموقع">${icon('eyeOff')}</span>`}
         </div>
         <div class="dcard__b"><div class="dcard__top"><b class="dcard__code">${esc(d.code)}</b>${d.rentPrice ? `<b class="dcard__p">${money(d.rentPrice, s.currency)}</b>` : ''}</div>
-          <div class="dcard__meta">${esc(d.type)} · ${d.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : 'من غير مقاس'}</div></div></a>
+          <div class="dcard__meta">${esc(d.type)} · ${d.sizes?.length ? 'مقاس ' + esc(d.sizes.join('، ')) : 'من غير مقاس'}</div></div></a>
         ${canStatus || canDel || canBook ? `<button type="button" class="dcard__m" data-m="${d.id}" aria-label="اختيارات فستان ${esc(d.code)}" title="اختيارات">⋯</button>` : ''}
       </article>`;
     }).join('') : `<div class="empty" style="grid-column:1/-1">${icon('dress')}<p>${all.length ? 'مفيش فساتين بالمواصفات دي.' : 'ضيفي أول فستان بصورته ومقاسه.'}</p>${all.length ? '<button type="button" class="btn btn--ghost" id="clr">شيلي الفلاتر</button>' : can('dress.edit') ? `<a class="btn btn--dark" href="#/dress/new">${icon('plus')}فستان جديد</a>` : ''}</div>`;

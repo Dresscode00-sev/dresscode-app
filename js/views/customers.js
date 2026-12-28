@@ -2,7 +2,7 @@
 import { esc, icon, $, $$, toast, modal, stagger, countUp, still } from '../ui.js';
 import { flip } from '../motion.js';
 import { onChange } from '../db.js';
-import { settings, money, normalizePhone, validPhone } from '../store.js';
+import { settings, money, normalizePhone, validPhone, norm } from '../store.js';
 import { waLink } from '../bookings.js';
 import { waOn, sendDirect } from '../wa.js';
 import { short } from '../dates.js';
@@ -45,8 +45,8 @@ export async function render(el, _p, { navigate }) {
 
   const visible = () => {
     const seg = SEG.find((x) => x.id === state.seg) || SEG[0];
-    const t = state.text.trim(), digits = normalizePhone(t).replace(/^20/, '');
-    let list = all.filter((x) => seg.test(x) && (!t || x.c.name?.includes(t) || (digits.length >= 3 && x.c.phone?.includes(digits)) || x.c.tags?.some((g) => g.includes(t))));
+    const t = norm(state.text), digits = normalizePhone(t).replace(/^20/, '');
+    let list = all.filter((x) => seg.test(x) && (!t || norm(x.c.name).includes(t) || (digits.length >= 3 && x.c.phone?.includes(digits)) || x.c.tags?.some((g) => norm(g).includes(t))));
     const by = { recent: (a, b) => (b.last || '').localeCompare(a.last || '') || (b.c.createdAt || 0) - (a.c.createdAt || 0), spent: (a, b) => b.spent - a.spent, name: (a, b) => (a.c.name || '').localeCompare(b.c.name || '', 'ar') };
     return list.sort(by[state.sort]);
   };
@@ -131,12 +131,14 @@ export async function render(el, _p, { navigate }) {
       </div>
       <div class="modal__acts"><button class="btn btn--gold" data-ok>${icon('check')}ضيفي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
     (box, done) => {
+      let busy = false;
       $('#nc-n', box).focus();
       $('[data-no]', box).onclick = () => done(null);
       $('[data-ok]', box).onclick = async () => {
         const name = $('#nc-n', box).value.trim(), phone = $('#nc-p', box).value;
         if (!name) { $('#nc-e', box).textContent = 'اكتبي الاسم'; return; }
-        try { done(await createCustomer({ name, phone })); } catch (err) { $('#nc-e', box).textContent = err.message; }
+        if (busy) return; busy = true;
+        try { done(await createCustomer({ name, phone })); } catch (err) { busy = false; $('#nc-e', box).textContent = err.message; }
       };
     });
     if (!r) return;

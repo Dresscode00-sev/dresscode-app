@@ -3,13 +3,14 @@ import { sound } from '../sound.js';
 import { waOn, sendDirect } from '../wa.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
 import { db, uid } from '../db.js';
-import { settings, money, normalizePhone, validPhone, STATUSES } from '../store.js';
+import { settings, money, normalizePhone, validPhone, showPhone, num, STATUSES } from '../store.js';
 import {
-  BSTATUS, PAY, isActive, isLate, pickupMissed, blockEnd, summary, paymentsOf, addPayment, saveBooking,
+  BSTATUS, PAY, isActive, isLate, pickupMissed, blockStart, blockEnd, summary, paymentsOf, addPayment, saveBooking,
   findOrCreateCustomer, nameClash, searchCustomers, deliver, receive, cancel, fillTemplate, waLink, templatesFor, TEMPLATE_LABELS, allBookings, syncDress, conflicts,
 } from '../bookings.js';
 import { printReceipt } from '../receipt.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
+import { setLeave } from '../leave.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
 import { can, user } from '../auth.js';
 import { notify } from '../push.js';
@@ -27,7 +28,6 @@ import { canWait, setWait, isOpenWait } from '../waits.js';
 import { waitModal, freedModal, freedFor } from '../waitui.js';
 
 export let title = 'حجز';
-const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : null; };
 
 export async function render(el, params, { navigate }) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -46,16 +46,16 @@ async function form(el, b, q, navigate) {
   const isNew = !b;
   const s = await settings();
   const ctx = await loadCtx();
-  const list = await allBookings();
+  let list = await allBookings();
   // حجز جديد من صفحة العميلة: الاسم والرقم بيتملوا لوحدهم
   const cust = await db.get('customers', b ? b.customerId : q.get('customer') || '-');
   title = isNew ? 'حجز جديد' : `تعديل حجز ${b.no}`;
   // جاية من طلب على الموقع: كل حاجة كتبتها العميلة بتتملى
   const reqR = isNew && q.get('req') ? await db.get('requests', q.get('req')) : null;
   const waitR = isNew && q.get('wait') ? await db.get('waits', q.get('wait')) : null;
-  const local = (p) => (p ? (p.startsWith('20') ? '0' + p.slice(2) : p) : '');
+  const local = showPhone;
   const accAll = s.feat.acc ? await accessories() : [];
-  const custPhone = cust?.phone ? (cust.phone.startsWith('20') ? '0' + cust.phone.slice(2) : cust.phone) : '';
+  const custPhone = showPhone(cust?.phone);
 
   const f = isNew ? {
     kind: 'rent', event: validDate(q.get('event')) ? q.get('event') : '', pickup: '', ret: '', cleanDays: s.cleanDays,
@@ -90,7 +90,7 @@ async function form(el, b, q, navigate) {
           <div class="f f--full"><label for="event">يوم المناسبة <span class="hint">الفرح أو الخطوبة</span></label><input class="in" type="date" id="event" value="${f.event}"></div>
           <div class="f"><label for="pickup">الاستلام</label><input class="in" type="date" id="pickup" value="${f.pickup}"></div>
           <div class="f rent-only"><label for="ret">الرجوع</label><input class="in" type="date" id="ret" value="${f.ret || ''}"></div>
-          <div class="f rent-only"><label for="clean">أيام التنظيف بعد الرجوع</label><input class="in" type="number" min="0" max="14" id="clean" value="${f.cleanDays ?? s.cleanDays}" inputmode="numeric"></div>
+          <div class="f rent-only"><label for="clean">أيام التنظيف بعد الرجوع</label><input class="in" inputmode="numeric" id="clean" value="${f.cleanDays ?? s.cleanDays}" inputmode="numeric"></div>
         </div>
         <div class="range-msg" id="range-msg"></div>
       </section>
@@ -146,9 +146,10 @@ async function form(el, b, q, navigate) {
   stagger(el);
 
   const setDirty = () => { dirty = true; };
+  setLeave(() => (dirty ? { title: isNew ? 'الحجز لسه متحفظش' : 'التعديل لسه متحفظش', text: 'لو خرجتي دلوقتي اللي كتبتيه هيضيع.' } : null));
   const end = () => (f.kind === 'sale' ? '9999-12-31' : addDays(f.ret || f.pickup, Number(f.cleanDays) || 0));
   const datesOk = () => validDate(f.pickup) && (f.kind === 'sale' || validDate(f.ret));
-  const clash = (dressId) => datesOk() ? list.filter((x) => x.dressId === dressId && x.id !== b?.id && isActive(x) && overlaps(f.pickup, end(), x.pickup, blockEnd(x))) : [];
+  const clash = (dressId) => datesOk() ? list.filter((x) => x.dressId === dressId && x.id !== b?.id && isActive(x) && overlaps(f.pickup, end(), blockStart(x), blockEnd(x))) : [];
 
   // ---------- المواعيد ----------
   function paintKind() {
@@ -187,17 +188,17 @@ async function form(el, b, q, navigate) {
       // فستان متأخر مع عميلة: مش بنقفله، بس بننبّه إنه لسه مرجعش
       const late = list.some((x) => x.dressId === d.id && isLate(x));
       const warn = !c.length && !bad && (late || ['cleaning', 'alteration'].includes(d.status));
-      const why = c.length ? `محجوز ${fmt(c[0].pickup, { day: 'numeric', month: 'short' })} ← ${c[0].kind === 'sale' ? 'اتباع' : fmt(blockEnd(c[0]), { day: 'numeric', month: 'short' })}` : bad ? 'تالف' : late ? 'متأخر ولسه مرجعش' : ['cleaning', 'alteration'].includes(d.status) ? `${st.label} دلوقتي` : datesOk() ? 'فاضي' : '';
+      const why = c.length ? `محجوز ${fmt(blockStart(c[0]), { day: 'numeric', month: 'short' })} ← ${c[0].kind === 'sale' ? 'اتباع' : fmt(blockEnd(c[0]), { day: 'numeric', month: 'short' })}` : bad ? 'تالف' : late ? 'متأخر ولسه مرجعش' : ['cleaning', 'alteration'].includes(d.status) ? `${st.label} دلوقتي` : datesOk() ? 'فاضي' : '';
       return `<button type="button" class="dopt${d.id === f.dressId ? ' is-on' : ''}${c.length || bad ? ' is-busy' : ''}" data-d="${d.id}"${c.length || bad ? ' aria-disabled="true"' : ''}>
         <span class="dopt__img">${dressThumb(d, ctx)}</span>
-        <span class="dopt__b"><b class="code">${esc(d.code)}</b><small>${esc(d.type)}${d.sizes?.length ? ' · ' + d.sizes.join('، ') : ''}</small>${why ? `<em class="${c.length || bad ? 'no' : warn ? 'warn' : datesOk() ? 'yes' : ''}">${why}</em>` : ''}</span>
+        <span class="dopt__b"><b class="code">${esc(d.code)}</b><small>${esc(d.type)}${d.sizes?.length ? ' · ' + esc(d.sizes.join('، ')) : ''}</small>${why ? `<em class="${c.length || bad ? 'no' : warn ? 'warn' : datesOk() ? 'yes' : ''}">${why}</em>` : ''}</span>
       </button>`;
     }).join('') || `<p class="hint">مفيش فستان بالبحث ده.</p>`;
     const d = ctx.dresses.get(f.dressId);
     const c = d ? clash(d.id) : [];
     $('#sel', el).innerHTML = d ? `<div class="dsel${c.length ? ' is-bad' : ''}">
         <span class="dsel__img">${dressThumb(d, ctx)}</span>
-        <div><b class="code">${esc(d.code)}</b>${d.name ? ` <span>${esc(d.name)}</span>` : ''}<small>${esc(d.type)} · ${d.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : 'من غير مقاس'}${d.color ? ' · ' + esc(d.color) : ''}</small>
+        <div><b class="code">${esc(d.code)}</b>${d.name ? ` <span>${esc(d.name)}</span>` : ''}<small>${esc(d.type)} · ${d.sizes?.length ? 'مقاس ' + esc(d.sizes.join('، ')) : 'من غير مقاس'}${d.color ? ' · ' + esc(d.color) : ''}</small>
         ${c.length ? `<em>${icon('alert')}الفستان ده محجوز في المواعيد دي (حجز #${c[0].no}). اختاري فستان تاني أو غيّري التاريخ.</em>` : ''}</div>
         <button type="button" class="btn btn--ghost btn--sm" id="unsel">غيّري</button></div>`
       : `<p class="hint" style="margin:0">اختاري فستان من تحت.</p>`;
@@ -219,14 +220,14 @@ async function form(el, b, q, navigate) {
   let suggT;
   function paintPhone() {
     const p = normalizePhone(f.phone);
-    $('#ph-ok', el).textContent = !f.phone ? '' : validPhone(p) && (!p.startsWith('20') || /^201\d{9}$/.test(p)) ? 'تمام ✓' : 'الرقم ناقص أو غلط';
+    $('#ph-ok', el).textContent = !f.phone ? '' : validPhone(p) ? 'تمام ✓' : 'الرقم ناقص أو غلط';
     $('#ph-ok', el).className = 'hint' + (f.phone && !validPhone(p) ? ' bad' : '');
   }
   async function suggest(term) {
     const hits = await searchCustomers(term); if (term !== $('#phone', el).value && term !== $('#cname', el).value) return;
     $('#sugg', el).innerHTML = hits.filter((c) => !(c.name === f.name && c.phone === normalizePhone(f.phone))).map((c) => {
       const n = list.filter((x) => x.customerId === c.id).length;
-      return `<button type="button" class="sugg__i" data-c="${c.id}">${icon('users')}<span><b>${esc(c.name)}</b><small class="in--ltr">0${esc(c.phone.replace(/^20/, ''))}</small></span><em>${n ? `${n} حجز قبل كده` : 'عميلة قديمة'}</em></button>`;
+      return `<button type="button" class="sugg__i" data-c="${c.id}">${icon('users')}<span><b>${esc(c.name)}</b><small class="in--ltr">${esc(showPhone(c.phone))}</small></span><em>${n ? `${n} حجز قبل كده` : 'عميلة قديمة'}</em></button>`;
     }).join('');
   }
 
@@ -239,6 +240,11 @@ async function form(el, b, q, navigate) {
   }
 
   // ---------- الخطوات: اللي خلص بيتعلّم، واللي ناقص مكتوب تحت جنب زرار الحفظ ----------
+  // تعديل من غير ما الفستان أو الأيام تتغير (ملاحظة مثلاً): مابيقفش على تعارض كان موجود قبلها
+  const slotNew = () => isNew || f.dressId !== b.dressId || f.kind !== b.kind || f.pickup !== b.pickup || (f.kind === 'rent' && (f.ret !== b.ret || Number(f.cleanDays) !== Number(b.cleanDays)));
+  const accNew = () => slotNew() || JSON.stringify(f.acc.map((x) => [x.id, x.qty])) !== JSON.stringify((b.acc || []).map((x) => [x.id, x.qty]));
+  const samePhone = () => !isNew && !!cust && f.phone === custPhone;
+  const unfit = () => { const d = ctx.dresses.get(f.dressId); return !d || (!isNew && d.id === b.dressId) ? '' : d.status === 'sold' || gone.has(d.id) ? 'الفستان ده اتباع أو اتمسح' : d.status === 'damaged' ? 'الفستان ده تالف' : ''; };
   function missing() {
     const p = normalizePhone(f.phone), out = [];
     const add = (step, field, text) => out.push({ step, field, text });
@@ -246,9 +252,10 @@ async function form(el, b, q, navigate) {
     else if (f.kind === 'rent' && !validDate(f.ret)) add('dates', 'ret', 'يوم الرجوع');
     else if (f.kind === 'rent' && f.ret < f.pickup) add('dates', 'ret', 'الرجوع لازم يبقى بعد الاستلام');
     if (!f.dressId) add('dress', 'dq', 'الفستان');
-    else if (clash(f.dressId).length) add('dress', 'dq', 'الفستان ده محجوز في المواعيد دي');
-    if (accBad()) add('dress', 'dq', `${accBad().name} مش فاضية بالعدد ده`);
-    if (!validPhone(p)) add('cust', 'phone', f.phone ? 'رقم الموبايل مش مظبوط' : 'رقم الموبايل');
+    else if (unfit()) add('dress', 'dq', unfit());
+    else if (slotNew() && clash(f.dressId).length) add('dress', 'dq', 'الفستان ده محجوز في المواعيد دي');
+    if (accNew() && accBad()) add('dress', 'dq', `${accBad().name} مش فاضية بالعدد ده`);
+    if (!validPhone(p) && !(samePhone() && f.phone)) add('cust', 'phone', f.phone ? 'رقم الموبايل مش مظبوط' : 'رقم الموبايل');
     if (!f.name.trim()) add('cust', 'cname', 'اسم العميلة');
     if (f.price == null) add('money', 'price', 'السعر');
     else if (isNew && (f.paidNow || 0) > (f.price || 0)) add('money', 'paid', 'العربون أكبر من السعر');
@@ -265,7 +272,7 @@ async function form(el, b, q, navigate) {
     const d = ctx.dresses.get(f.dressId), save = $('#save', el);
     save.classList.toggle('is-ready', !miss.length && (dirty || isNew));
     $('#msg', el).innerHTML = !isNew && !dirty ? 'مفيش تعديلات'
-      : miss.length ? `<span class="dirty-dot"></span>ناقص: ${miss.map((x) => x.text).join('، ')}`
+      : miss.length ? `<span class="dirty-dot"></span>ناقص: ${esc(miss.map((x) => x.text).join('، '))}`
       : `<b class="code">${esc(d.code)}</b> · ${fmt(f.pickup, { day: 'numeric', month: 'short' })}${f.kind === 'rent' ? ` ← ${fmt(f.ret, { day: 'numeric', month: 'short' })}` : ''} · ${money(f.price, s.currency)}`;
   }
 
@@ -287,11 +294,11 @@ async function form(el, b, q, navigate) {
       setDirty(); paintAcc(); paintMoney(); return;
     }
     const k = e.target.closest('#kind button');
-    if (k) { f.kind = k.dataset.k; touched.price = false; applyDressDefaults(); $('#price', el).value = f.price ?? ''; setDirty(); paintAll(); return; }
+    if (k) { if (f.kind === k.dataset.k) return; f.kind = k.dataset.k; touched.price = false; applyDressDefaults(); $('#price', el).value = f.price ?? ''; setDirty(); paintAll(); return; }
     const d = e.target.closest('.dopt');
     if (d) {
       const bd = ctx.dresses.get(d.dataset.d);
-      if (d.classList.contains('is-busy') && s.feat.wait && canWait() && bd.status !== 'damaged' && validDate(f.event) && f.event >= today()) { await waitModal(bd, { event: f.event, name: f.name, phone: f.phone, why: `محجوز في مواعيدك` }); return; }
+      if (d.classList.contains('is-busy') && s.feat.wait && canWait() && bd.status !== 'damaged' && validDate(f.event) && f.event >= today()) { if (await waitModal(bd, { event: f.event, name: f.name, phone: f.phone, why: `محجوز في مواعيدك` }) && !f.dressId) dirty = false; return; }
       if (d.classList.contains('is-busy')) { toast('الفستان ده مش فاضي في المواعيد دي', 'bad'); return; }
       f.dressId = d.dataset.d; applyDressDefaults();
       $('#price', el).value = f.price ?? ''; if ($('#ins', el)) $('#ins', el).value = f.insurance ?? '';
@@ -299,11 +306,11 @@ async function form(el, b, q, navigate) {
       $('#sel', el).scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (e.target.closest('#unsel')) { f.dressId = ''; paintDresses(); $('#dq', el).focus(); return; }
+    if (e.target.closest('#unsel')) { f.dressId = ''; setDirty(); paintDresses(); $('#dq', el).focus(); return; }
     const c = e.target.closest('.sugg__i');
     if (c) {
       const cu = await db.get('customers', c.dataset.c);
-      f.name = cu.name; f.phone = '0' + cu.phone.replace(/^20/, '');
+      f.name = cu.name; f.phone = showPhone(cu.phone);
       $('#cname', el).value = f.name; $('#phone', el).value = f.phone;
       $('#sugg', el).innerHTML = ''; paintPhone(); setDirty();
       return;
@@ -322,7 +329,7 @@ async function form(el, b, q, navigate) {
     }
     if (t.id === 'pickup') { f.pickup = v; touched.pickup = true; }
     if (t.id === 'ret') { f.ret = v; touched.ret = true; }
-    if (t.id === 'clean') f.cleanDays = Math.max(0, Math.min(30, parseInt(v, 10) || 0));
+    if (t.id === 'clean') f.cleanDays = Math.max(0, Math.min(30, Math.round(num(v) || 0)));
     if (['event', 'pickup', 'ret', 'clean'].includes(t.id)) { paintRange(); paintDresses(); paintAcc(); }
     if (t.id === 'dq') { dq = v; paintDresses(); return; }
     if (t.id === 'phone' || t.id === 'cname') {
@@ -339,27 +346,47 @@ async function form(el, b, q, navigate) {
   });
   el.addEventListener('change', (e) => { if (e.target.id === 'method') f.method = e.target.value; });
 
+  const blocked = () => {
+    const miss = missing()[0]; if (!miss) return false;
+    const n = $('#' + miss.field, el);
+    toast(`ناقص: ${miss.text}`, 'bad'); shake(n.closest('.f, .search') || n); n.focus({ preventScroll: true });
+    return true;
+  };
+  const stop = () => { saving = false; $('#save', el).disabled = false; };
   async function save() {
-    if (saving) return;
-    const miss = missing()[0];
-    if (miss) {
-      const n = $('#' + miss.field, el);
-      toast(`ناقص: ${miss.text}`, 'bad'); shake(n.closest('.f, .search') || n); n.focus({ preventScroll: true });
-      return;
-    }
+    if (saving || blocked()) return;
     saving = true; $('#save', el).disabled = true;
     try {
       // الرقم متسجل باسم تاني: ممكن تكون غلطة في الرقم، أو أختها بتحجز برقمها، أو تصليح للاسم
-      const old = await nameClash({ name: f.name, phone: f.phone }); let rename = false;
+      const keepC = samePhone(), typed = f.name.replace(/\s+/g, ' ').trim();
+      const old = keepC ? (cust.name && cust.name.replace(/\s+/g, ' ').trim() !== typed ? cust : null) : await nameClash({ name: f.name, phone: f.phone }); let rename = false, fixPhone = false;
       if (old) {
         const r = await modal(`<h3 class="modal__t">${icon('users')} الرقم ده متسجل باسم تاني</h3>
           <p class="modal__p">الرقم <span dir="ltr">${esc(local(old.phone))}</span> بتاع <b>${esc(old.name)}</b>، وإنتي كاتبة <b>${esc(f.name.trim())}</b>.</p>
           <div class="acts-l"><button type="button" data-r="keep">${icon('check')}احجزي باسم ${esc(old.name)}</button><button type="button" data-r="new">${icon('pen')}غيّري اسمها لـ ${esc(f.name.trim())}</button><button type="button" data-r="phone">${icon('phone')}الرقم غلط، هعدّله</button></div>`,
         (box, done) => box.querySelectorAll('[data-r]').forEach((x) => { x.onclick = () => done(x.dataset.r); }));
-        if (r !== 'keep' && r !== 'new') { saving = false; $('#save', el).disabled = false; if (r === 'phone') setTimeout(() => { $('#phone', el).focus(); $('#phone', el).select(); }, 260); return; }
+        if (r !== 'keep' && r !== 'new') { stop(); if (r === 'phone') setTimeout(() => { $('#phone', el).focus(); $('#phone', el).select(); }, 260); return; }
         rename = r === 'new';
+      } else if (!isNew && cust && !keepC && !(await db.byIndex('customers', 'phone', normalizePhone(f.phone))).length) {
+        // الرقم اتغير لرقم جديد: غالباً تصليح لرقمها. من غير السؤال كانت بتتعمل عميلة تانية وتاريخها بيتقسم
+        const r = await modal(`<h3 class="modal__t">${icon('phone')} الرقم اتغير</h3>
+          <p class="modal__p">كان <span dir="ltr">${esc(custPhone || 'من غير رقم')}</span> وبقى <span dir="ltr">${esc(showPhone(normalizePhone(f.phone)))}</span>.</p>
+          <div class="acts-l"><button type="button" data-r="fix">${icon('pen')}ده رقم ${esc(cust.name || 'العميلة')} الصح، غيّريه عندها</button><button type="button" data-r="other">${icon('users')}دي عميلة تانية</button><button type="button" data-r="back">${icon('phone')}هراجع الرقم</button></div>`,
+        (box, done) => box.querySelectorAll('[data-r]').forEach((x) => { x.onclick = () => done(x.dataset.r); }));
+        if (r !== 'fix' && r !== 'other') { stop(); if (r === 'back') setTimeout(() => { $('#phone', el).focus(); $('#phone', el).select(); }, 260); return; }
+        fixPhone = r === 'fix';
       }
-      const c = await findOrCreateCustomer({ name: f.name.trim(), phone: f.phone, rename });
+      // ممكن جهاز تاني حجز نفس الفستان، أو سلّم الحجز ده، والفورم مفتوح
+      list = await allBookings();
+      const live = isNew ? null : list.find((x) => x.id === b.id);
+      if (!isNew && live?.status !== b.status) { dirty = false; toast(live ? 'الحجز حالته اتغيرت من جهاز تاني. راجعيه الأول' : 'الحجز ده اتمسح من جهاز تاني', 'bad', 5000); navigate(live ? `booking/${b.id}` : 'bookings'); return; }
+      if (missing().length) { paintDresses(); paintAcc(); rail(); stop(); blocked(); return; }
+      let c;
+      if (keepC || fixPhone) {
+        c = cust;
+        const ch = { ...(fixPhone ? { phone: normalizePhone(f.phone) } : {}), ...(typed && typed !== cust.name && (rename || fixPhone || !cust.name) ? { name: typed } : {}) };
+        if (Object.keys(ch).length) await db.edit('customers', cust.id, (x) => (c = { ...(x || cust), ...ch, updatedAt: Date.now() }));
+      } else c = await findOrCreateCustomer({ name: f.name.trim(), phone: f.phone, rename });
       const d = ctx.dresses.get(f.dressId);
       const rec = {
         ...(b || {}), kind: f.kind, event: validDate(f.event) ? f.event : f.pickup, pickup: f.pickup,
@@ -371,7 +398,8 @@ async function form(el, b, q, navigate) {
       };
       if (isNew) rec.id = uid();
       const oldDress = b?.dressId;
-      const saved = await saveBooking(rec, { isNew });
+      const saved = await saveBooking(rec, { isNew, base: b });
+      dirty = false;
       // الفستان اتغير في التعديل: الفستان القديم يرجع متاح لو مبقاش عليه حجز قريب
       if (oldDress && oldDress !== saved.dressId) await syncDress(oldDress);
       await syncAlter(saved);
@@ -381,19 +409,18 @@ async function form(el, b, q, navigate) {
       if (!isNew) for (const id of new Set([oldDress, saved.dressId])) { const w = await freedFor(id); if (w.length) { setTimeout(() => toast(`${w[0].w.code} فضي، و${w[0].w.name} مستنياه. شوفي الانتظار`, 'info', 6000), 900); break; } }
       if (isNew) notify('booking', { no: saved.no, code: saved.dressCode, day: saved.pickup, id: saved.id });
       if (isNew && f.paidNow) await addPayment(saved, f.kind === 'sale' ? 'sale' : 'rent', f.paidNow, f.method, 'عربون');
-      dirty = false;
       toast(isNew ? `اتسجل حجز #${saved.no}` : 'اتحفظ التعديل');
       if (isNew) celebrate('اتسجل الحجز');
       navigate(`booking/${saved.id}${isNew ? '?new=1' : ''}`);
     } catch (x) {
-      console.error(x); toast('حصلت مشكلة في الحفظ، جربي تاني', 'bad');
-      saving = false; $('#save', el).disabled = false;
+      console.error(x); toast(/[؀-ۿ]/.test(x.message) ? x.message : 'حصلت مشكلة في الحفظ، جربي تاني', 'bad', 4500);
+      stop();
     }
   }
 
   const warn = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
   addEventListener('beforeunload', warn);
-  return () => removeEventListener('beforeunload', warn);
+  return () => { removeEventListener('beforeunload', warn); clearTimeout(suggT); setLeave(null); };
 }
 
 // =====================================================================
@@ -408,8 +435,17 @@ async function detail(el, b0, q, navigate) {
   let fresh = !!q.get('new');
   if (fresh) history.replaceState(null, '', `#/booking/${b.id}`);
 
+  // أنواع الدفع اللي تنفع دلوقتي. الفلوس الخارجة: رد التأمين لصلاحية التسليم والاستلام، ورد الفلوس لصلاحية الإلغاء
+  const payKinds = (m) => {
+    if (!can('booking.pay')) return [];
+    const out = (k) => (k === 'refund' ? can('booking.cancel') && m.paid > 0 : can('booking.handover') && m.insHeld > 0);
+    const back = ['ins_out', 'refund'].filter(out);
+    return b.status === 'cancelled' ? back : b.kind === 'sale' ? ['sale', ...back] : ['rent', 'ins_in', 'damage', ...back];
+  };
   async function paint() {
-    b = await db.get('bookings', b.id);
+    const now = await db.get('bookings', b.id);
+    if (!now) { el.innerHTML = `<div class="empty">${icon('calendar')}<p>الحجز ده اتمسح.</p><a class="btn btn--dark" href="#/bookings">ارجعي للحجوزات</a></div>`; return cur; }
+    b = now;
     const d = ctx.dresses.get(b.dressId) || await db.get('dresses', b.dressId);
     const c = await db.get('customers', b.customerId);
     const pays = await paymentsOf(b.id);
@@ -434,7 +470,7 @@ async function detail(el, b0, q, navigate) {
       <div class="dhero__b"><span class="bhero__no">حجز #${b.no} · ${sale ? 'بيع' : 'إيجار'} ${statusPill(b)}</span>
         <h1>${c && can('customer.view') ? `<a href="#/customer/${c.id}">${esc(c.name || 'من غير اسم')}</a>` : esc(c?.name || 'من غير اسم')}</h1>
         <p><a class="code" href="#/dress/${d?.id || ''}">${esc(b.dressCode)}</a>${esc([d?.name, d?.type, d?.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : '', d?.color].filter(Boolean).map((v) => ' · ' + v).join(''))}</p>
-        ${c?.phone ? `<p dir="ltr" class="bhero__ph">0${esc(c.phone.replace(/^20/, ''))}</p>` : ''}
+        ${c?.phone ? `<p dir="ltr" class="bhero__ph">${esc(showPhone(c.phone))}</p>` : ''}
           <small class="hint">اتسجل ${new Date(b.createdAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</small></div>
       <div class="dhero__a bhero__a">
         ${c?.phone ? `<a class="btn btn--wa" href="${waLink(c.phone, '')}" target="_blank" rel="noopener">${icon('wa')}واتساب</a><a class="btn btn--ghost" href="tel:+${esc(c.phone)}">${icon('phone')}اتصلي</a>` : ''}
@@ -443,7 +479,7 @@ async function detail(el, b0, q, navigate) {
     ${clash.length ? `<div class="callout callout--bad st" style="margin-bottom:16px" role="alert"><span>${icon('alert')}</span><div><b>الفستان ده محجوز في نفس الأيام لحجز تاني${clash.length > 1 ? ` (${clash.length})` : ''}: ${clash.map((x) => `<a href="#/booking/${x.id}">#${x.no}</a>`).join('، ')}</b><br>غالباً جهازين حجزوه وهما من غير نت. عدّلي واحد منهم وغيّري الفستان أو المعاد.</div></div>` : ''}
 
     ${fresh && b.status === 'reserved' ? `<div class="callout callout--dark st hello"><span>${icon('check')}</span><div><b>الحجز اتسجل والفستان اتقفل في المواعيد دي.</b><br>ابعتي للعميلة تأكيد بالتفاصيل على الواتساب.</div><button class="btn btn--wa btn--sm" data-msg="confirm">${icon('wa')}ابعتي التأكيد</button></div>` : ''}
-    ${b.status === 'cancelled' ? `<div class="callout st" style="margin-bottom:16px"><span>${icon('info')}</span><div><b>الحجز ده اتلغى</b>${b.cancelReason ? ` · ${esc(b.cancelReason)}` : ''}${m.refunded ? `<br>اترد للعميلة ${$m(m.refunded)}.` : ''}</div></div>` : ''}
+    ${b.status === 'cancelled' ? `<div class="callout st" style="margin-bottom:16px"><span>${icon('info')}</span><div><b>الحجز ده اتلغى</b>${b.cancelReason ? ` · ${esc(b.cancelReason)}` : ''}${m.refunded ? `<br>اترد للعميلة ${$m(m.refunded)}.` : ''}${m.insHeld > 0 ? `<br><b>التأمين ${$m(m.insHeld)} لسه معانا، ولازم يرجعلها.</b>` : ''}</div>${m.insHeld > 0 && payKinds(m).includes('ins_out') ? `<button class="btn btn--dark btn--sm" id="pay-ins">${icon('cash')}رجّعي التأمين</button>` : ''}</div>` : ''}
     ${late ? `<div class="callout callout--bad st" style="margin-bottom:16px"><span>${icon('alert')}</span><div><b>الفستان متأخر ${days(diffDays(b.ret, today()))}.</b><br>كان المفروض يرجع ${fmt(b.ret)}، وده ممكن يأثر على الحجز اللي بعده.</div><button class="btn btn--wa btn--sm" data-msg="late">${icon('wa')}كلّميها</button></div>` : ''}
 
     ${b.status !== 'cancelled' ? `<ol class="track st">${steps.map(([l, t], i) => `<li class="${t ? 'is-done' : steps.findIndex(([, x]) => !x) === i ? 'is-now' : ''}" style="--i:${i}"><i>${t ? icon('check') : i + 1}</i><b>${l}</b><small>${stamp(t)}</small></li>`).join('')}</ol>` : ''}
@@ -486,15 +522,16 @@ async function detail(el, b0, q, navigate) {
             <div><span>${sale ? 'سعر البيع' : 'الإيجار'}</span><b>${$m(m.total)}</b></div>
             <div><span>اتدفع</span><b style="color:var(--ok)">${$m(m.paid)}</b></div>
             <div class="is-big${m.due ? ' is-due' : ''}"><span>الباقي</span><b>${m.due ? $m(m.due) : 'خالص ✓'}</b></div>
-            ${sale ? '' : `<div class="msum__sep"></div>
-            <div><span>التأمين المطلوب</span><b>${$m(m.insReq)}</b></div>
+            ${m.over ? `<div class="is-big is-due"><span>ليها عندنا (دفعت أكتر من السعر)</span><b>${$m(m.over)}</b></div>` : ''}
+            ${sale && !m.insIn ? '' : `<div class="msum__sep"></div>
+            ${sale ? '' : `<div><span>التأمين المطلوب</span><b>${$m(m.insReq)}</b></div>`}
             <div><span>التأمين اللي معانا</span><b>${$m(m.insHeld)}</b></div>
             ${m.insOut ? `<div><span>اترد للعميلة</span><b>${$m(m.insOut)}</b></div>` : ''}
             ${m.debt ? `<div class="is-big is-due"><span>تعويض تلف لسه عليها</span><b>${$m(m.debt)}</b></div>` : ''}`}
           </div>
           ${planHTML(b, m, s)}
           ${pays.length ? `<details class="pays"><summary>كل الحركات (${pays.length})</summary><div class="pays__l">${pays.map((p) => `<div><span class="pays__k pays__k--${p.kind}">${PAY[p.kind]}</span><span>${esc(p.method || '')}${p.note ? ' · ' + esc(p.note) : ''}</span><b>${['ins_out', 'refund'].includes(p.kind) ? '−' : ''}${$m(p.amount)}</b><time>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</time></div>`).join('')}</div></details>` : ''}
-          ${b.status !== 'cancelled' && can('booking.pay') ? `<button class="btn btn--ghost btn--sm" id="pay" style="margin-top:12px">${icon('plus')}سجّلي دفعة</button>` : ''}
+          ${payKinds(m).length ? `<button class="btn btn--ghost btn--sm" id="pay" style="margin-top:12px">${icon('plus')}سجّلي دفعة</button>` : ''}
         </section>
 
         ${b.sign?.d || (s.feat.sign !== 'off' && b.status === 'reserved' && canSign()) ? `<section class="card st">
@@ -512,25 +549,30 @@ async function detail(el, b0, q, navigate) {
     </div>
 
     <div class="savebar">
-      <span class="savebar__msg">${b.status === 'reserved' ? (m.due ? `الباقي ${$m(m.due)}` : 'الإيجار خالص') : b.status === 'out' ? `يرجع ${rel(b.ret)}` : ''}</span>
+      <span class="savebar__msg">${b.status === 'reserved' ? (m.due ? `الباقي ${$m(m.due)}` : 'الإيجار خالص') : b.status === 'out' ? `يرجع ${rel(b.ret)}` : b.status !== 'cancelled' && m.due ? `الباقي ${$m(m.due)}` : ''}</span>
       ${b.status === 'reserved' ? `
         ${can('booking.cancel') ? `<button class="btn btn--ghost btn--sm" id="cancel" style="color:var(--bad)">الغي الحجز</button>` : ''}
         ${can('booking.edit') ? `<a class="btn btn--ghost btn--sm" href="#/booking/${b.id}?edit=1">عدّلي</a>` : ''}
         ${can('booking.handover') ? `<button class="btn btn--gold" id="deliver">${icon('upload')}سلّمي الفستان</button>` : ''}` : ''}
       ${b.status === 'out' && can('booking.handover') ? `<button class="btn btn--gold" id="receive">${icon('download')}استلمي الفستان</button>` : ''}
       ${b.status === 'returned' && m.debt && can('booking.pay') ? `<button class="btn btn--gold" id="pay-debt">${icon('cash')}سجّلي دفعة التعويض</button>` : ''}
+      ${['returned', 'sold'].includes(b.status) && m.due && can('booking.pay') ? `<button class="btn btn--gold" id="pay-due">${icon('cash')}سجّلي الباقي</button>` : ''}
     </div>`;
     stagger(el);
     return { d, c, pays, m, openAlt, openFit };
   }
 
-  let cur = await paint();
+  let cur;
+  cur = await paint();
+  // قبل أي نافذة: آخر أرقام وحالة، ممكن اتغيروا من جهاز تاني. وبعدها: لو الخطوة ماتمتش بيتقال ليه
+  const ready = async (...st) => { await quiet(); if (!st.length || st.includes(b.status)) return true; toast(`الحجز بقى "${BSTATUS[b.status].label}"`, 'info'); return false; };
+  const run = async (fn) => { try { await fn(); return true; } catch (x) { console.error(x); toast(/[؀-ۿ]/.test(x.message) ? x.message : 'حصلت مشكلة في الحفظ، جربي تاني', 'bad', 5000); return false; } finally { cur = await paint(); } };
 
   // ---------- الرسايل ----------
   async function message(key) {
     const text = await fillTemplate(key, b, cur.c, cur.d, cur.m, cur.openFit);
     const sent = await modal(`<h3 class="modal__t">${icon('wa')} ${TEMPLATE_LABELS[key]}</h3>
-      <p class="modal__p">لـ ${esc(cur.c.name)} · <span class="in--ltr">0${esc(cur.c.phone.replace(/^20/, ''))}</span></p>
+      <p class="modal__p">لـ ${esc(cur.c.name)} · <span class="in--ltr">${esc(showPhone(cur.c.phone))}</span></p>
       <textarea class="in wa-text wa-box" id="wa-t" rows="9">${esc(text)}</textarea>
       <div class="modal__acts" style="margin-top:14px"><a class="btn btn--wa" id="wa-go" target="_blank" rel="noopener">${icon('wa')}${waOn() ? 'ابعتي' : 'افتحي الواتساب'}</a><button class="btn btn--ghost" data-no>اقفلي</button></div>`,
     (box, done) => {
@@ -551,11 +593,13 @@ async function detail(el, b0, q, navigate) {
 
   // ---------- التسليم ----------
   async function doDeliver(skip = false) {
+    if (!(await ready('reserved'))) return;
     const { m } = cur, sale = b.kind === 'sale';
     // التوقيع إجباري: مفيش تسليم من غيره
     if (s.feat.sign === 'must' && !signed(b)) { if (!(await signFlow(b.id))) { toast('التسليم محتاج توقيع العميلة الأول', 'bad'); return; } cur = await paint(); }
     const ask = s.feat.sign === 'ask' && !signed(b) && !skip;
     const early = b.pickup > today();
+    const mid = early ? await conflicts(b.dressId, today(), addDays(b.pickup, -1), b.id) : [];
     const r = await modal(`<h3 class="modal__t">تسليم ${esc(b.dressCode)} لـ ${esc(cur.c?.name || '')}</h3>
       <p class="modal__p">${early ? `ميعاد الاستلام ${rel(b.pickup)}، بس تقدري تسلّمي بدري. ` : ''}${sale ? 'بعد التسليم الفستان هيتشال من المخزن ومن الموقع.' : 'خدي الباقي والتأمين قبل ما الفستان يخرج.'}</p>
       <div class="fgrid">
@@ -563,6 +607,7 @@ async function detail(el, b0, q, navigate) {
         ${sale ? '' : moneyIn('di', m.insMissing || '', 'التأمين', m.insReq ? `المطلوب ${money(m.insReq, s.currency)}` : '')}
         <div class="f f--full"><label for="mm">اتدفع إزاي</label>${methodSel()}</div>
       </div>
+      ${mid.length ? `<div class="range-msg is-bad" style="margin-top:12px">${icon('alert')}<span>الفستان محجوز لغيرها قبل ميعادها: ${mid.map((x) => `#${x.no} (${fmt(x.pickup, { day: 'numeric', month: 'short' })})`).join('، ')}</span></div>` : ''}
       ${cur.openAlt.length ? `<div class="range-msg is-bad" style="margin-top:12px">${icon('scissors')}<span>لسه في تعديل ماخلصش: ${esc(cur.openAlt.map((t) => t.text).join('، '))}</span></div>` : ''}
       ${b.acc?.length ? `<div class="range-msg" style="margin-top:12px">${icon('crown')}<span>سلّمي معاه: <b>${esc(accText(b.acc))}</b></span></div>` : ''}
       <div class="range-msg" id="dmsg" style="margin-top:12px"></div>
@@ -577,20 +622,22 @@ async function detail(el, b0, q, navigate) {
         msg.innerHTML = left || insLeft ? `${icon('alert')}<span>${left ? `هيفضل عليها ${money(left, s.currency)} من ${sale ? 'التمن' : 'الإيجار'}. ` : ''}${insLeft ? `التأمين ناقص ${money(insLeft, s.currency)}.` : ''}</span>` : `${icon('check')}<span>كله تمام.</span>`;
       };
       box.addEventListener('input', chk); chk();
-      $('[data-ok]', box).onclick = () => done({ rent: num($('#dr', box).value) || 0, insurance: sale ? 0 : num($('#di', box).value) || 0, method: $('#mm', box).value });
+      $('[data-ok]', box).onclick = () => {
+        if ((num($('#dr', box).value) || 0) > m.due) { toast(`الباقي ${money(m.due, s.currency)} بس. لو السعر اتغير عدّلي الحجز الأول`, 'bad'); $('#dr', box).focus(); return; }
+        done({ rent: num($('#dr', box).value) || 0, insurance: sale ? 0 : num($('#di', box).value) || 0, method: $('#mm', box).value }); };
       if ($('[data-sign]', box)) $('[data-sign]', box).onclick = () => done('sign');
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
     if (r === 'sign') { await signFlow(b.id); cur = await paint(); return doDeliver(true); }
-    await deliver(b, r);
+    if (!(await run(() => deliver(b, r)))) return;
     celebrate('اتسلّم');
     toast(sale ? 'الفستان اتباع واتسلّم' : 'الفستان اتسلّم. هيظهر في "مع العملاء"');
-    cur = await paint();
   }
 
   // ---------- الاستلام والفحص ----------
   async function doReceive() {
+    if (!(await ready('out'))) return;
     const { m } = cur;
     const lateDays = b.ret < today() ? diffDays(b.ret, today()) : 0;
     const r = await modal(`<h3 class="modal__t">استلام ${esc(b.dressCode)} من ${esc(cur.c?.name || '')}</h3>
@@ -654,22 +701,24 @@ async function detail(el, b0, q, navigate) {
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
-    await receive(b, r);
+    const held = cur.m.insHeld;
+    if (!(await run(() => receive(b, r)))) return;
     celebrate('رجع');
-    toast(r.deduction > cur.m.insHeld ? 'الفستان رجع، واتسجلت مديونية على العميلة'
+    toast(r.deduction > held ? 'الفستان رجع، واتسجلت مديونية على العميلة'
       : r.result === 'damaged' ? `الفستان رجع وفيه تلف${r.deduction ? ` · اتخصم ${money(r.deduction)} من التأمين` : ''}`
       : r.deduction ? `الفستان رجع · اتخصم ${money(r.deduction)} من التأمين` : 'الفستان رجع بالسلامة', r.result === 'damaged' ? 'info' : 'ok', 3500);
-    cur = await paint();
   }
 
   // ---------- دفعة ----------
+  // '' = تمام، أو سبب الرفض
+  const payLimit = (k, a, m) => (k === 'ins_out' && a > Math.max(0, m.insHeld) ? `التأمين اللي معانا ${money(Math.max(0, m.insHeld), s.currency)} بس`
+    : k === 'refund' && a > m.paid ? `العميلة دافعة ${money(m.paid, s.currency)} بس`
+    : (k === 'rent' || k === 'sale') && a > m.due ? `الباقي ${money(m.due, s.currency)} بس. لو السعر اتغير عدّلي الحجز الأول` : '');
   async function doPay(kindDefault) {
-    const { m } = cur, sale = b.kind === 'sale';
-    // الفلوس الخارجة: رد التأمين لصلاحية التسليم والاستلام، ورد الفلوس لصلاحية الإلغاء
-    const kinds = (sale ? ['sale', 'refund'] : ['rent', 'ins_in', 'damage', 'ins_out', 'refund'])
-      .filter((k) => (k === 'refund' ? can('booking.cancel') : k === 'ins_out' ? can('booking.handover') : true));
-    const def = kindDefault || (m.due ? (sale ? 'sale' : 'rent') : m.debt ? 'damage' : m.insMissing && b.status !== 'returned' ? 'ins_in' : kinds[0]);
-    const guess = (k) => ({ rent: m.due, sale: m.due, ins_in: m.insMissing, damage: m.debt, ins_out: Math.max(0, m.insHeld) }[k] || '');
+    await ready();
+    const { m } = cur, sale = b.kind === 'sale', kinds = payKinds(m); if (!kinds.length) return;
+    const def = (kinds.includes(kindDefault) && kindDefault) || (b.status === 'cancelled' && kinds[0]) || (m.due ? (sale ? 'sale' : 'rent') : m.debt ? 'damage' : m.insMissing && b.status !== 'returned' ? 'ins_in' : kinds[0]);
+    const guess = (k) => ({ rent: m.due, sale: m.due, ins_in: m.insMissing, damage: m.debt, ins_out: Math.max(0, m.insHeld), refund: m.over }[k] || '');
     // متقسّط: المقترح هو القسط اللي عليه الدور
     const ni = nextInst(b, m.due, today()), first = (k) => (ni && (k === 'rent' || k === 'sale') ? ni.amount : guess(k));
     const r = await modal(`<h3 class="modal__t">سجّلي دفعة</h3>
@@ -685,41 +734,57 @@ async function detail(el, b0, q, navigate) {
       $('[data-ok]', box).onclick = () => {
         const a = num($('#pa', box).value), k = $('#pk', box).value;
         if (!a) { toast('اكتبي المبلغ', 'bad'); return; }
-        if (k === 'ins_out' && a > Math.max(0, m.insHeld)) { toast(`التأمين اللي معانا ${money(Math.max(0, m.insHeld), s.currency)} بس`, 'bad'); return; }
-        if (k === 'refund' && a > m.paid) { toast(`العميلة دافعة ${money(m.paid, s.currency)} بس`, 'bad'); return; }
-        if ((k === 'rent' || k === 'sale') && a > m.due) { toast(`الباقي ${money(m.due, s.currency)} بس. لو السعر اتغير عدّلي الحجز الأول`, 'bad'); return; }
+        const no = payLimit(k, a, m); if (no) { toast(no, 'bad'); return; }
         done({ kind: $('#pk', box).value, amount: a, method: $('#mm', box).value, note: $('#pn', box).value.trim() }); };
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
-    await addPayment(b, r.kind, r.amount, r.method, r.note);
-    toast('اتسجلت'); sound('coin');
-    cur = await paint();
+    // فلوس رجعت لها والحجز لسه شغال: لو ده خصم، السعر نفسه لازم يقل، وإلا البرنامج هيحسبها باقي عليها
+    const more = r.kind === 'refund' && b.status !== 'cancelled' ? Math.max(0, m.total - (m.paid - r.amount)) - m.due : 0;
+    let cut = false;
+    if (more > 0) {
+      const edit = can('booking.edit'), left = money(m.due + more, s.currency);
+      const a = await modal(`<h3 class="modal__t">${icon('cash')} ${money(r.amount, s.currency)} هترجع لها ليه؟</h3>
+        <p class="modal__p">لو السعر فضل زي ما هو، هيبقى عليها باقي ${left}.${edit ? '' : ' تقليل السعر محتاج صلاحية تعديل الحجوزات.'}</p>
+        <div class="acts-l">${edit ? `<button type="button" data-r="cut">${icon('check')}خصم من السعر: يبقى ${money(m.total - more, s.currency)}</button>` : ''}<button type="button" data-r="due">${icon('clock')}هتدفعهم تاني بعدين</button><button type="button" data-r="">${icon('close')}لأ، ارجعي</button></div>`,
+      (box, done) => box.querySelectorAll('[data-r]').forEach((x) => { x.onclick = () => done(x.dataset.r); }));
+      if (!a) return;
+      cut = a === 'cut';
+    }
+    const ok = await run(async () => {
+      const no = payLimit(r.kind, r.amount, summary(await db.get('bookings', b.id), await paymentsOf(b.id))); if (no) throw new Error(no);
+      await addPayment(b, r.kind, r.amount, r.method, r.note);
+      if (cut) await saveBooking({ ...b, price: m.total - more }, { base: b });
+    });
+    if (ok) { toast('اتسجلت'); sound('coin'); }
   }
 
   // ---------- الإلغاء ----------
   async function doCancel() {
-    const { m } = cur;
+    if (!(await ready('reserved'))) return;
+    const { m } = cur, held = Math.max(0, m.insHeld), give = held > 0 && can('booking.handover');
     const r = await modal(`<h3 class="modal__t">إلغاء حجز #${b.no}</h3>
       <p class="modal__p">الفستان هيرجع فاضي في المواعيد دي، وعلى الموقع كمان بعد النشر.${m.paid ? ` العميلة دافعة ${money(m.paid, s.currency)}.` : ''}</p>
       <div class="fgrid">
-        ${m.paid ? moneyIn('cr', '', 'هيترد لها كام؟', 'سيبيه فاضي لو مفيش') + `<div class="f"><label for="mm">إزاي</label>${methodSel()}</div>` : ''}
+        ${m.paid ? moneyIn('cr', '', 'هيترد لها كام؟', 'سيبيه فاضي لو مفيش') : ''}
+        ${m.paid || give ? `<div class="f"><label for="mm">إزاي</label>${methodSel()}</div>` : ''}
         <div class="f f--full"><label for="cn">السبب</label><input class="in" id="cn" placeholder="مثلاً: الفرح اتأجل"></div>
       </div>
+      ${give ? `<label class="toggle" style="margin-top:12px"><span><b>رجّعت لها التأمين ${money(held, s.currency)}</b><small>لو هيرجع بعدين اقفليها، وهيفضل مكتوب في الحجز</small></span><span class="sw"><input type="checkbox" id="ci" checked><i></i></span></label>`
+        : held ? `<div class="range-msg is-bad" style="margin-top:12px">${icon('info')}<span>التأمين ${money(held, s.currency)} هيفضل مكتوب إنه معانا لحد ما حد معاه صلاحية يرجّعه.</span></div>` : ''}
       <div class="modal__acts" style="margin-top:16px"><button class="btn btn--danger" data-ok>الغي الحجز</button><button class="btn btn--ghost" data-no>لأ، سيبيه</button></div>`,
     (box, done) => {
       $('[data-ok]', box).onclick = () => {
         const rf = m.paid ? num($('#cr', box).value) || 0 : 0;
         if (rf > m.paid) { toast('المبلغ أكبر من اللي اتدفع', 'bad'); return; }
-        done({ refund: rf, method: $('#mm', box)?.value, reason: $('#cn', box).value.trim() });
+        done({ refund: rf, insBack: !!$('#ci', box)?.checked, method: $('#mm', box)?.value, reason: $('#cn', box).value.trim() });
       };
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
-    await cancel(b, r);
+    if (!(await run(() => cancel(b, r)))) return;
     notify('cancel', { no: b.no, code: b.dressCode, day: b.pickup, id: b.id });
     toast('الحجز اتلغى');
-    cur = await paint();
     if (canWait()) await freedModal(b.dressId, b.dressCode);
   }
 
@@ -733,20 +798,26 @@ async function detail(el, b0, q, navigate) {
     else if (t.id === 't-fit' || t.id === 't-alt') taskModal(t.id === 't-fit' ? 'fit' : 'alt', { b });
     else if (t.id === 'sign') { if (await signFlow(b.id)) await quiet(); }
     else if (t.id === 'pay') doPay();
-    else if (t.id === 'plan') { try { if (await planModal(b, cur.m, s)) await quiet(); } catch (x) { toast(x.message, 'bad'); } }
+    else if (t.id === 'plan') { await ready(); try { if (await planModal(b, cur.m, s)) await quiet(); } catch (x) { toast(x.message, 'bad'); } }
     else if (t.id === 'pay-debt') doPay('damage');
+    else if (t.id === 'pay-due') doPay(b.kind === 'sale' ? 'sale' : 'rent');
+    else if (t.id === 'pay-ins') doPay('ins_out');
     else if (t.id === 'cancel') doCancel();
     else if (t.id === 'print') printReceipt(b).catch((err) => toast(err.message, 'bad'));
   });
   // توقيع من الموبايل، أو بروفة خلصت، أو رسالة اتبعتت: الصفحة بتتحدث في مكانها
   const quiet = async () => { const y = scrollY; cur = await paint(); el.querySelectorAll('.st').forEach((n) => n.classList.remove('st')); scrollTo(0, y); };
-  let tm;
-  const off = onChange((n) => { if (['tasks', 'bookings', 'payments', 'msgs'].includes(n)) { clearTimeout(tm); tm = setTimeout(() => { if (el.isConnected && !$('#modal').open) quiet(); }, 300); } });
+  // نافذة مفتوحة: التحديث بيستنى لحد ما تتقفل
+  let tm, stale = false; const dlg = $('#modal');
+  const refresh = () => { if (!el.isConnected) return; if (dlg.open) { stale = true; return; } stale = false; quiet(); };
+  const onClose = () => { if (stale) { clearTimeout(tm); tm = setTimeout(refresh, 300); } };
+  dlg.addEventListener('close', onClose);
+  const off = onChange((n) => { if (['tasks', 'bookings', 'payments', 'msgs'].includes(n)) { clearTimeout(tm); tm = setTimeout(refresh, 300); } });
   // جاية من زرار "سلّمي" أو "استلمي" في القايمة: نفتح النافذة على طول
   const go = q.get('do');
   if (go) {
     history.replaceState(null, '', `#/booking/${b.id}`);
     if (can('booking.handover')) setTimeout(() => { if (!el.isConnected) return; if (go === 'deliver' && b.status === 'reserved') doDeliver(); if (go === 'receive' && b.status === 'out') doReceive(); }, 350);
   }
-  return () => { clearTimeout(tm); off(); };
+  return () => { clearTimeout(tm); off(); dlg.removeEventListener('close', onClose); };
 }

@@ -2,7 +2,7 @@
 import { sound } from '../sound.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, tabs, tabBar, askedTab } from '../ui.js';
 import { onChange } from '../db.js';
-import { settings, money } from '../store.js';
+import { settings, money, num } from '../store.js';
 import { rel, today, iso } from '../dates.js';
 import { can, enabled, isOwner, user } from '../auth.js';
 import { dressEarnings } from '../bookings.js';
@@ -11,7 +11,6 @@ import { nextInst } from '../payplan.js';
 import { KIND, MANUAL, EXPENSE_CATS, periods, ledger, periodTotals, balances, receivables, addManual, deleteManual, saveCount, drawerCounts, stockValue } from '../money.js';
 
 export const title = 'الفلوس';
-const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : null; };
 
 export async function render(el) {
   const s = await settings();
@@ -60,7 +59,7 @@ export async function render(el) {
   const full = can('money.view');
   function paintMine() {
     $('#per', el).innerHTML = '';
-    const mine = L.pays.filter((p) => p.manual && p.byId === me?.id && new Date(p.at).toDateString() === new Date().toDateString()).sort((a, b) => b.at - a.at);
+    const mine = L.pays.filter((p) => p.manual && p.byId === me?.id && new Date(p.createdAt || p.at).toDateString() === new Date().toDateString()).sort((a, b) => (b.createdAt || b.at) - (a.createdAt || a.at));
     const myCounts = counts.filter((c) => c.byId === me?.id && new Date(c.at).toDateString() === new Date().toDateString());
     $('#body', el).innerHTML = `
     <section class="card st">
@@ -68,7 +67,7 @@ export async function render(el) {
       ${mine.length || myCounts.length ? `<div class="ledger">${mine.map((p) => { const k = KIND[p.kind];
         return `<div class="lrow st lrow--${k.group}"><span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : 'cash')}</span>
           <div class="lrow__b"><b>${esc(k.label)}${p.category ? ` · ${esc(p.category)}` : ''}</b><small>${esc([p.dressCode, p.note].filter(Boolean).join(' · '))}</small></div>
-          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${new Date(p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
+          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${iso(new Date(p.at)) === today() ? '' : `ليوم ${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })} · `}${new Date(p.createdAt || p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
           <button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button></div>`; }).join('')}
         ${myCounts.map((c) => `<div class="lrow st"><span class="lrow__ic">${icon('check')}</span><div class="lrow__b"><b>عدّ ${esc(c.method)}</b><small>${esc(c.note || '')}</small></div><div class="lrow__e"><b>${m(c.counted)}</b><small>${new Date(c.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</small></div></div>`).join('')}</div>`
         : `<div class="empty">${icon('cash')}<p>لسه مسجلتيش حاجة النهارده.</p></div>`}
@@ -114,7 +113,7 @@ export async function render(el) {
       <section class="card st">
         <h2 class="sec">${icon('calendar')}فلوس جاية</h2>
         <div class="wallets">
-          <div class="wallet"><span>باقي حجوزات شغالة</span><b>${m(R.dueTotal)}</b><small>${R.due.length} حجز</small></div>
+          <div class="wallet"><span>باقي على الحجوزات</span><b>${m(R.dueTotal)}</b><small>${R.due.length} حجز</small></div>
           ${lateInst ? `<div class="wallet"><span>أقساط فات ميعادها</span><b class="neg">${m(lateInst)}</b><small>من الباقي اللي فوق</small></div>` : ''}
           <div class="wallet"><span>تعويضات على العملاء</span><b class="${R.debtTotal ? 'neg' : ''}">${m(R.debtTotal)}</b><small>${R.debts.length ? `<a href="#/customers?s=owe">${R.debts.length} عميلة</a>` : 'مفيش'}</small></div>
         </div>
@@ -218,13 +217,15 @@ export async function render(el) {
       if (dk) { k = dk.dataset.k; $$('[data-k]', box).forEach((x) => x.classList.toggle('is-on', x === dk)); $('#dir-h', box).textContent = k === 'withdraw' ? 'فلوس خرجت من الدرج للبنك أو للبيت. مش مصروف، ومش بتقلل الصافي.' : 'فلوس دخلت الدرج من برة (فكة، رصيد أول يوم). مش دخل.'; $('label[for="mm"]', box).textContent = k === 'withdraw' ? 'من' : 'في'; }
     });
     $('[data-no]', box).onclick = () => done(null);
+    let busy = false;
     $('[data-ok]', box).onclick = async () => {
+      if (busy) return; busy = true;
       try {
         const x = ($('#mx', box)?.value || '').trim().toUpperCase(), dress = x ? allD.find((d) => d.code.toUpperCase() === x) : null;
         if (x && !dress) throw new Error(`مفيش فستان بكود ${x}`);
         const p = await addManual({ dress, kind: k, amount: num($('#ma', box).value), method: $('#mm', box).value, category: k === 'expense' ? cat : '', note: $('#mn', box).value.trim(), day: $('#md', box).value });
         done(p);
-      } catch (err) { $('#me', box).textContent = err.message; }
+      } catch (err) { busy = false; $('#me', box).textContent = err.message; }
     };
   });
   const expense = async (code) => { const p = await entry('expense', code); if (p) { toast(`اتسجل مصروف ${m(p.amount)}${p.dressCode ? ` على ${p.dressCode}` : ''}`); sound('coin'); } };
@@ -235,6 +236,7 @@ export async function render(el) {
 
   // ---------- عدّ الدرج ----------
   $('#box', el)?.addEventListener('click', async () => {
+    await load(); // آخر حركات، حتى لو لسه نازلة من جهاز تاني
     const B = balances(L.pays, s.methods);
     const r = await modal(`
       <h3 class="modal__t">${icon('cash')}عدّي الدرج</h3>
@@ -255,10 +257,11 @@ export async function render(el) {
         if (full && got != null) { const diff = got - exp; d.className = 'calc' + (diff ? ' calc--bad' : ' calc--ok'); d.innerHTML = diff === 0 ? `${icon('check')}مظبوط بالظبط` : diff > 0 ? `${icon('info')}في زيادة ${m(diff)} عن المتسجل. يمكن في فلوس دخلت ومتسجلتش.` : `${icon('alert')}ناقص ${m(-diff)}. راجعي المصاريف والسحب اللي متسجلش.`; }
         return { method: mth, expected: exp, counted: got };
       };
+      let busy = false;
       upd();
       box.addEventListener('input', upd); box.addEventListener('change', upd);
       $('[data-no]', box).onclick = () => done(null);
-      $('[data-ok]', box).onclick = async () => { const v = upd(); if (v.counted == null) { $('#cc', box).focus(); return; } done(await saveCount({ ...v, note: $('#cn', box).value.trim() })); };
+      $('[data-ok]', box).onclick = async () => { const v = upd(); if (v.counted == null) { $('#cc', box).focus(); return; } if (busy) return; busy = true; try { done(await saveCount({ ...v, note: $('#cn', box).value.trim() })); } catch (err) { busy = false; toast(err.message, 'bad'); } };
     });
     if (r) { counts = await drawerCounts(); still(paint); toast(!full ? 'اتسجل العدّ' : r.diff ? `اتسجل العدّ: ${r.diff < 0 ? 'ناقص' : 'زيادة'} ${m(Math.abs(r.diff))}` : 'الدرج مظبوط ✓', r.diff && full ? 'info' : 'ok', 3500); }
   });

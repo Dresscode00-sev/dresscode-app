@@ -23,8 +23,9 @@ import { settings, feat } from './store.js';
 import { onChange, db } from './db.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 import { readCode } from './qr.js';
+import { today } from './dates.js';
 
-export const VERSION = '0.11.0';
+export const VERSION = '0.12.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -37,7 +38,10 @@ const SYNC = {
   suspended: ['المحل موقوف · كلمي الدعم', 'is-bad'],
   error: ['المزامنة واقفة', 'is-bad'],
 };
+let noted = 0;
 function paintSync(s) {
+  // تعديل اترفض أو رجع: بيتقال مرة واحدة، حتى لو سطر المزامنة مش باين (الموبايل)
+  if (s.note && s.noteAt && s.noteAt !== noted && signedIn()) { noted = s.noteAt; toast(s.note, 'bad', 8000); }
   const el = document.getElementById('sync');
   if (!el) return;
   const [t, cls] = SYNC[s.phase] || SYNC.off;
@@ -237,8 +241,12 @@ async function route(calm = false) {
     // حركة الدخول مرة واحدة بس: أي تحديث بعدها بيحصل في مكانه من غير ما الشاشة تتحرك
     if (!calm) { view.classList.add('is-in'); setTimeout(() => view.classList.remove('is-in'), 1600); }
     if (ok) {
-      try { cleanup = (await mod.render(view, params, { navigate })) || null; }
-      catch (e) { record(e, first); crashed(view, e); }
+      try {
+        const off = (await mod.render(view, params, { navigate })) || null;
+        // شاشة بطيئة خلصت بعد ما فتحت غيرها: بتقفل اللي شغّلته وماتلمسش الشاشة الجديدة
+        if (my !== token) { off?.(); return; }
+        cleanup = off;
+      } catch (e) { record(e, first); if (my !== token) return; crashed(view, e); }
     } else deny(view);
     if (calm) { view.querySelectorAll('.st').forEach((n) => n.classList.remove('st')); scrollTo(0, y); } else reveal(view);
     $('#top-title').textContent = mod.title || '';
@@ -257,6 +265,13 @@ async function route(calm = false) {
   scrollTo(0, 0);
 }
 
+// اليوم اتغير والبرنامج مفتوح: "النهارده" والمتأخرين بيتحسبوا من جديد، من غير ما نقطع شغل حد
+let theDay = today();
+function newDay() {
+  if (today() === theDay || !signedIn() || leaving() || document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  theDay = today(); route(true);
+}
+
 export function navigate(to) { location.hash = '#/' + to; }
 
 // شاشة الدخول واحدة (entry.js): يوزر وباسورد لصاحبة المحل.
@@ -266,15 +281,23 @@ function signInScreen() {
   if (!enabled() || (activePeople().length === 1 && usesPassword(o))) return showEntry();
   return showLock({ owner: usesPassword(o) ? () => showEntry({ back: { text: 'اختيار الاسم', go: signInScreen } }) : null });
 }
-let shown = '';
+let shown = '', inId = '', held = '';
+const wipeView = () => { cleanup?.(); cleanup = null; shown = ''; $('#view').innerHTML = ''; };
+// قفل لوحده وفي شغل متحفظش: الشاشة بتستنى تحت القفل لنفس الشخص بس. حد تاني دخل؟ بتتمسح
+function letIn() {
+  const id = who()?.id || '';
+  if (held && held !== id) { setLeave(null); wipeView(); }
+  held = ''; inId = id;
+}
 async function gate() {
-  if (signedIn()) { closeLock(); closeEntry(); }
+  if (signedIn()) { closeLock(); closeEntry(); letIn(); }
   else if (entryOpen()) return; // بيدخل دلوقتي: البيانات وهي بتنزل متفتحش شاشة الأسامي فوقيها
   if (!signedIn()) {
-    cleanup?.(); cleanup = null; shown = '';
-    $('#view').innerHTML = '';
+    if (inId && leaving()) held = inId; else if (!held) wipeView();
+    inId = '';
     await signInScreen();
     if (!signedIn()) return; // اللي فتح الشاشة هو اللي هيكمّل
+    letIn();
   }
   opened();
   autoOn = (await settings()).auto.on; navSig = '';
@@ -304,6 +327,7 @@ async function start() {
   await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث
   await boot();
   await initAuth();
+  if (enabled() && !user()) forgetAdmin();
   await initCloud();
   onCloud(paintSync);
   initAuto(); initAutoBackup(); initPush();
@@ -319,8 +343,10 @@ async function start() {
   // أي دخول أو خروج: القايمة والشاشة بيتعملوا من جديد على حسب الصلاحيات
   // البرنامج اتقفل: لوحة المحلات متفضلش مفتوحة للي هتمسك الجهاز بعدها
   let inside = signedIn();
-  onAuth(() => { const now = signedIn(); if (now !== inside) { inside = now; sound(now ? 'hello' : 'lock'); } if (enabled() && !user()) { forgetAdmin(); applyIdle(); } gate(); });
+  onAuth(() => { const now = signedIn(); if (now !== inside) { inside = now; sound(now ? 'hello' : 'lock'); if (!now) document.querySelectorAll('dialog[open]').forEach((d) => d.close()); } if (enabled() && !user()) { forgetAdmin(); if (!leaving()) applyIdle(); } gate(); });
   startIdle();
+  setInterval(newDay, 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) newDay(); });
   // أول شاشة من الإعدادات: مرة واحدة أول ما البرنامج يفتح
   if (!sessionStorage.getItem('dc.started')) {
     sessionStorage.setItem('dc.started', '1');

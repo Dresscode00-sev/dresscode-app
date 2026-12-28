@@ -67,7 +67,10 @@ export async function processPhoto(file, dressId, order, onStep = () => {}) {
     onStep(`بعمل نسخة ${tw}`);
     const th = Math.round(h * tw / w);
     const c = resize(bmp, tw, th);
-    versions[tw] = await c.convertToBlob({ type: 'image/webp', quality: tw >= 2400 ? 0.9 : 0.86 });
+    const quality = tw >= 2400 ? 0.9 : 0.86;
+    let b = await c.convertToBlob({ type: 'image/webp', quality });
+    if (b.type !== 'image/webp') b = await c.convertToBlob({ type: 'image/jpeg', quality }); // سفاري مابيعملش webp وكان بيطلّع PNG ضخم
+    versions[tw] = b;
   }
   bmp.close?.();
   return {
@@ -80,22 +83,30 @@ export async function processPhoto(file, dressId, order, onStep = () => {}) {
 }
 
 export async function photosOf(dress) {
-  const all = await db.byIndex('photos', 'dressId', dress.id);
+  let all = await db.byIndex('photos', 'dressId', dress.id);
   const order = dress.photos || [];
+  // صورة اتضافت والتعديل متحفظش: مش من صور الفستان
+  if (dress.photos) all = all.filter((p) => order.includes(p.id));
   return all.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 
 // روابط مؤقتة للصور جوه البرنامج
 const urls = new Map();
-export function urlFor(blob) {
+// key: رقم الصورة. كل قراية من الجهاز بترجع نسخة جديدة من نفس الصورة، ومن غيره كان كل فتح شاشة بيحجز مكان تاني في الذاكرة
+export function urlFor(blob, key) {
+  key ||= blob;
   if (!blob) return '';
   if (typeof blob === 'string') return blob; // صورة على السحابة
   if (!(blob instanceof Blob)) return '';
-  if (!urls.has(blob)) urls.set(blob, URL.createObjectURL(blob));
-  return urls.get(blob);
+  if (!urls.has(key)) urls.set(key, URL.createObjectURL(blob));
+  return urls.get(key);
 }
-export const thumb = (p) => urlFor(p.versions[600] || p.versions[Object.keys(p.versions)[0]] || p.original);
+export const thumb = (p) => urlFor(p.versions[600] || p.versions[Object.keys(p.versions)[0]] || p.original, p.id + '/t');
 // أكبر نسخة موجودة: للزوم على الأجهزة اللي الأصل مش عليها
 export const biggest = (p) => p.versions[Math.max(...Object.keys(p.versions).map(Number))];
-export const asBlob = async (v) => (v instanceof Blob ? v : (await fetch(v)).blob());
+export async function asBlob(v) {
+  if (v instanceof Blob) return v;
+  const r = await fetch(v); if (!r.ok) throw new Error('الصورة مانزلتش من السحابة');
+  return r.blob();
+}
 export const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} ميجا` : `${Math.round(n / 1024)} ك.ب`);

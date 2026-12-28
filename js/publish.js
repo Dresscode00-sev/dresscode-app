@@ -3,7 +3,7 @@
 import { db } from './db.js';
 import { dresses, site, sortSizes, settings } from './store.js';
 import { photosOf, asBlob } from './images.js';
-import { isActive, blockEnd } from './bookings.js';
+import { isActive, blockStart, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
 import { must } from './auth.js';
 import { cloudInfo, PROJECT } from './cloud.js';
@@ -27,15 +27,18 @@ export function tiktokUrl(v) {
   return /^[\w.]{2,24}$/.test(h) ? `https://www.tiktok.com/@${h}` : '';
 }
 
-const textBlob =(obj) => new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json' });
+const ext = (b) => ({ 'image/jpeg': 'jpg', 'image/png': 'png' }[b.type] || 'webp');
+const textBlob = (obj) => new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json' });
 
 // الأيام المحجوزة بس (من الاستلام لحد آخر يوم تنظيف)، من غير أي اسم أو رقم عميلة.
 // الحجوزات اللي خلصت مبتطلعش، والفترات المتلاصقة بتتدمج عشان محدش يعرف عدد الحجوزات.
-async function bookedRanges(dressId) {
-  const t = today();
+// الموقع بيسأل عن يوم المناسبة: فاليوم بيتقفل لو الاستلام قبله أو الرجوع والتنظيف بعده هيخبطوا في حجز (زي حساب البرنامج)
+async function bookedRanges(dressId, s) {
+  const t = today(), after = (Number(s.returnAfter) || 0) + (Number(s.cleanDays) || 0), before = Number(s.pickupBefore) || 0;
   const list = (await db.byIndex('bookings', 'dressId', dressId))
     .filter((b) => isActive(b) && blockEnd(b) >= t)
-    .map((b) => [b.pickup < t ? t : b.pickup, blockEnd(b) === '9999-12-31' ? addDays(t, 730) : blockEnd(b)])
+    .map((b) => [addDays(blockStart(b), -after), blockEnd(b) === '9999-12-31' ? addDays(t, 730) : addDays(blockEnd(b), before)])
+    .map(([a, z]) => [a < t ? t : a, z])
     .sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const out = [];
   for (const r of list) {
@@ -46,7 +49,7 @@ async function bookedRanges(dressId) {
 }
 
 export async function build() {
-  const s = await site();
+  const s = await site(), S = await settings(), prices = !!s.settings?.showPrices;
   const files = [];          // { path, blob }
   const out = [];
   for (const d of await dresses()) {
@@ -58,7 +61,7 @@ export async function build() {
       const paths = {};
       for (const w of ws) {
         const blob = await asBlob(p.versions[w]);
-        const path = `assets/dresses/${d.code}-${await hash(blob)}-${w}.webp`;
+        const path = `assets/dresses/${String(d.code).replace(/[^\w-]+/g, '_')}-${await hash(blob)}-${w}.${ext(blob)}`;
         paths[w] = path; files.push({ path, blob, image: true });
       }
       const big = ws.at(-1), mid = ws.find((w) => w >= 1200) || big;
@@ -72,9 +75,10 @@ export async function build() {
     out.push({
       code: d.code, name: d.name || '', type: d.type, sizes: sortSizes(d.sizes || []), color: d.color || '',
       visible: true, forSale: !!d.forSale,
-      price: d.rentPrice ?? null, salePrice: d.forSale ? d.salePrice ?? null : null,
+      // الأسعار مقفولة في الموقع؟ مابتطلعش في الملف أصلاً (الملف أي حد يقدر يفتحه)
+      price: prices ? d.rentPrice ?? null : null, salePrice: prices && d.forSale ? d.salePrice ?? null : null,
       description: d.description || '',
-      booked: await bookedRanges(d.id), photos, art: d.art || null,
+      booked: await bookedRanges(d.id, S), photos, art: d.art || null,
     });
   }
   files.push({ path: 'data/dresses.json', blob: textBlob({ note: 'الملف ده بيتعمل من البرنامج. الحجوزات تواريخ بس من غير بيانات عملاء.', updated: new Date().toISOString(), dresses: out }) });
@@ -83,7 +87,7 @@ export async function build() {
   const pub = structuredClone(s);
   pub.brand.visitImage = null;
   // طلبات الحجز من الموقع: عنوان السيرفر ورقم المحل بس (الاتنين عامين، والسيرفر هو اللي بيتأكد من كل طلب)
-  const cl = cloudInfo(), on = !!(await settings()).feat.req && !!cl?.shopId;
+  const cl = cloudInfo(), on = !!S.feat.req && !!cl?.shopId;
   pub.request = on ? { on: true, url: cl.url, key: PROJECT.key, shop: cl.shopId } : { on: false };
   const vp = s.brand.visitImage ? await db.meta('visitPhoto', null) : null;
   if (vp) {
@@ -93,7 +97,7 @@ export async function build() {
     const paths = {};
     for (const w of ws) {
       const blob = await asBlob(vp.versions[w]);
-      const path = `assets/site/frame-${await hash(blob)}-${w}.webp`;
+      const path = `assets/site/frame-${await hash(blob)}-${w}.${ext(blob)}`;
       paths[w] = path; files.push({ path, blob, image: true });
     }
     const big = ws.at(-1);
@@ -123,13 +127,20 @@ export async function testConnection(cfg) {
 
 export async function publish(cfg, onStep = () => {}) {
   must('site.edit');
+  // قبل التجهيز: أي تعديل يحصل واحنا بننشر بيفضل متعلّم إنه لسه متنشرش
+  await db.setMeta('siteDirty', false);
+  try { return await send(cfg, onStep); } catch (e) { await db.setMeta('siteDirty', true); throw e; }
+}
+async function send(cfg, onStep) {
   onStep('بجهّز الملفات');
   const { files, count } = await build();
-  const uploaded = new Set(await db.meta('uploaded', []));
   const branch = cfg.branch || 'main';
   onStep('بكلّم GitHub');
   const ref = await gh(cfg, `/git/ref/heads/${branch}`);
   const base = await gh(cfg, `/git/commits/${ref.object.sha}`);
+  // الصور الموجودة فعلاً في المستودع ده (مش قايمة محفوظة: المستودع ممكن يتغير أو صورة تتمسح منه)
+  const have = await gh(cfg, `/git/trees/${base.tree.sha}?recursive=1`).catch(() => null);
+  const uploaded = new Set((have?.tree || []).filter((x) => x.type === 'blob').map((x) => x.path));
   const tree = [];
   const todo = files.filter((f) => !f.image || !uploaded.has(f.path));
   let i = 0;
@@ -142,9 +153,6 @@ export async function publish(cfg, onStep = () => {}) {
   const t = await gh(cfg, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: base.tree.sha, tree }) });
   const commit = await gh(cfg, '/git/commits', { method: 'POST', body: JSON.stringify({ message: `تحديث الموقع من البرنامج: ${count} فستان`, tree: t.sha, parents: [ref.object.sha] }) });
   await gh(cfg, `/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
-  files.filter((f) => f.image).forEach((f) => uploaded.add(f.path));
-  await db.setMeta('uploaded', [...uploaded]);
-  await db.setMeta('siteDirty', false);
   await db.setMeta('publishedAt', Date.now());
   return { count, images: todo.filter((f) => f.image).length, commit: commit.sha };
 }

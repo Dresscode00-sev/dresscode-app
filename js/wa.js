@@ -3,6 +3,7 @@
 import { $, esc, icon, modal, toast } from './ui.js';
 import { waLink } from './bookings.js';
 import { normalizePhone } from './store.js';
+import { db } from './db.js';
 
 const sh = window.dcShell?.wa || null;
 let st = { status: 'off', linked: false, me: '', qr: '', queued: 0 };
@@ -13,7 +14,14 @@ export const onWa = (fn) => { subs.add(fn); fn(st); return () => subs.delete(fn)
 export const waOn = () => !!sh && st.linked && ['open', 'connecting'].includes(st.status);
 export const linkWa = async () => set(await sh.link());
 export const unlinkWa = async () => set(await sh.unlink());
-export const clearWa = async () => set(await sh.clear());
+// "الغيها": الرسايل اللي بتتبعت لوحدها كمان بتتوقف، بدل ما ترجع للطابور بعد دقيقة
+export const clearWa = async () => {
+  const ids = (await sh.state()).ids || [];
+  set(await sh.clear());
+  for (const id of ids) await db.edit('msgs', id, (m) => (m?.st === 'queued' ? { ...m, st: 'skipped', at: Date.now() } : undefined));
+};
+// البيانات اتزامنت والطابور اتراجع: دلوقتي بس رسايل المواعيد تتبعت (نسخة الويندوز 1.4.1)
+export const waReady = () => sh?.ready?.();
 
 // ---------- الطابور بميعاد (للرسايل اللي بتتبعت لوحدها): محتاج نسخة الويندوز 1.4 ----------
 export const canQueue = () => !!sh?.results;
@@ -25,6 +33,7 @@ export function onWaResult(fn) {
   let run = Promise.resolve();
   const pull = () => { run = run.then(async () => { const l = await sh.results(); for (const r of l) await fn(r); if (l.length) await sh.ack(l.map((r) => r.id)); }).catch(() => {}); };
   sh.onEvent((e) => { if (e.id) pull(); }); pull();
+  return () => { pull(); return run; };
 }
 
 export function initWa() {

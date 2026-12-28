@@ -3,7 +3,7 @@
 import { planRows } from './payplan.js';
 import { esc } from './ui.js';
 import { db } from './db.js';
-import { settings, site, money } from './store.js';
+import { settings, site, money, showPhone } from './store.js';
 import { PAY, summary, paymentsOf, blockEnd } from './bookings.js';
 import { fmt } from './dates.js';
 import { signed, signSVG } from './sign.js';
@@ -41,7 +41,7 @@ export async function receiptHTML(b) {
     </header>
 
     <section class="rc__grid">
-      <div><h2>العميلة</h2><p><b>${esc(c?.name || '—')}</b></p><p dir="ltr" style="text-align:right">${esc(c?.phone || '')}</p>${c?.area ? `<p>${esc(c.area)}</p>` : ''}</div>
+      <div><h2>العميلة</h2><p><b>${esc(c?.name || '—')}</b></p><p dir="ltr" style="text-align:right">${esc(showPhone(c?.phone))}</p>${c?.area ? `<p>${esc(c.area)}</p>` : ''}</div>
       <div><h2>الفستان</h2><p><b>${esc(b.dressCode || d?.code || '')}</b>${d?.name ? ` · ${esc(d.name)}` : ''}</p><p>${esc(d?.type || '')}${d?.sizes?.length ? ` · مقاس ${esc(d.sizes.join('، '))}` : ''}${d?.color ? ` · ${esc(d.color)}` : ''}</p>${b.alter ? `<p>تعديلات: ${esc(b.alter)}</p>` : ''}${b.acc?.length ? `<p>معاه: ${esc(accText(b.acc))}</p>` : ''}</div>
     </section>
 
@@ -51,12 +51,17 @@ export async function receiptHTML(b) {
       <tr><th>${sale ? 'تمن البيع' : 'الإيجار'}</th><td>${$m(m.total)}</td></tr>
       <tr><th>المدفوع</th><td>${$m(m.paid)}</td></tr>
       <tr class="rc__strong"><th>الباقي</th><td>${$m(m.due)}</td></tr>
-      ${sale ? '' : `<tr><th>التأمين المطلوب</th><td>${$m(m.insReq)}</td></tr><tr><th>التأمين اللي معانا</th><td>${$m(m.insHeld)}</td></tr>`}
-      ${m.damage ? `<tr><th>خصم تلف</th><td>${$m(m.damage)}</td></tr>` : ''}
+      ${m.over ? `<tr class="rc__strong"><th>ليها عند المحل</th><td>${$m(m.over)}</td></tr>` : ''}
+      ${sale ? '' : `<tr><th>التأمين المطلوب</th><td>${$m(m.insReq)}</td></tr>`}
+      ${sale && !m.insIn ? '' : `<tr><th>التأمين اللي معانا</th><td>${$m(m.insHeld)}</td></tr>`}
+      ${m.insOut ? `<tr><th>التأمين اللي اترد</th><td>${$m(m.insOut)}</td></tr>` : ''}
+      ${m.damage ? `<tr><th>تلف أو تأخير</th><td>${$m(m.damage)}</td></tr>` : ''}
+      ${m.deducted ? `<tr><th>اتخصم من التأمين</th><td>${$m(m.deducted)}</td></tr>` : ''}
+      ${m.debt ? `<tr class="rc__strong"><th>تعويض لسه عليها</th><td>${$m(m.debt)}</td></tr>` : ''}
     </tbody></table>
 
     ${pays.length ? `<h2 class="rc__h">الدفعات</h2><table class="rc__t rc__pays"><thead><tr><th>اليوم</th><th>البند</th><th>الطريقة</th><th>المبلغ</th></tr></thead><tbody>
-      ${pays.map((p) => `<tr><td>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</td><td>${esc(PAY[p.kind] || p.kind)}</td><td>${esc(p.method || '')}</td><td>${$m(p.amount)}</td></tr>`).join('')}
+      ${pays.map((p) => `<tr><td>${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}</td><td>${esc(PAY[p.kind] || p.kind)}</td><td>${esc(p.method || '')}</td><td>${['ins_out', 'refund'].includes(p.kind) ? '− ' : ''}${$m(p.amount)}</td></tr>`).join('')}
     </tbody></table>` : ''}
 
     ${m.due && planRows(b, m.due).rows.length ? `<h2 class="rc__h">مواعيد الباقي</h2><table class="rc__t rc__pays"><tbody>${planRows(b, m.due).rows.filter((r) => r.left).map((r) => `<tr><td>${day(r.date)}</td><td>${$m(r.left)}</td></tr>`).join('')}</tbody></table>` : ''}

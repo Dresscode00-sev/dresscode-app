@@ -26,8 +26,8 @@ export function dressReport({ dresses, bookings, payments, waits = [], from, to,
   }
   for (const b of bookings) {
     const r = R.get(b.dressId); if (!r || b.status === 'cancelled') continue;
-    r.times++;
-    if (b.pickup >= from && b.pickup <= to) r.periodTimes++;
+    // مرة إيجار = الفستان خرج فعلاً، مش حجز لسه جاي
+    if (b.status !== 'reserved') { r.times++; if (b.pickup >= from && b.pickup <= to) r.periodTimes++; }
     if (b.pickup >= addDays(today, -90) && b.pickup <= today) r.recent++;
     // "محجوز جاي" = لسه هيتسلّم أو مع عميلة دلوقتي
     if (b.status === 'reserved' || b.status === 'out') { if (!r.next || b.pickup < r.next) r.next = b.pickup; }

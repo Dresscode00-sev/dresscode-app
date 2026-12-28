@@ -1,5 +1,6 @@
 // الموظفين والصلاحيات: أول مرة صاحبة المحل بتعمل حسابها، وبعدين بتضيف الموظفين وتحدد كل واحدة تعمل إيه.
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, tabs, tabBar, askedTab } from '../ui.js';
+import { countLog, drawerCounts } from '../money.js';
 import { db } from '../db.js';
 import {
   enabled, user, people, vaultOpen, usesPassword, addStaff, updateStaff, resetPin, removeStaff, setAutoLock, autoLock,
@@ -77,7 +78,7 @@ export function showCode(code, first) {
 async function list(el, navigate) {
   title = 'الموظفين';
   const me = user();
-  const log = (await db.all('log')).filter((l) => l.byId).sort((a, b) => b.at - a.at);
+  const log = (await db.all('log')).filter((l) => l.byId).sort((a, b) => b.at - a.at), cnt = await drawerCounts();
   const lastOf = (id) => log.find((l) => l.byId === id);
   const all = [...people()].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : (a.active === false) - (b.active === false) || a.createdAt - b.createdAt));
   const groupsOf = (u) => (u.role === 'owner' ? PERMS : PERMS.filter((g) => g.items.some(([p]) => u.perms.includes(p))));
@@ -134,7 +135,7 @@ async function list(el, navigate) {
 
   <section class="card st" data-pane="log">
     <h2 class="sec">${icon('clock')}آخر حاجات حصلت <small>باسم اللي عملتها</small></h2>
-    <div class="log">${log.slice(0, 40).map((l) => `<div><span><b>${esc(l.by)}</b> · ${esc(l.text)}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه مفيش حاجة.</p>'}</div>
+    <div class="log">${log.slice(0, 40).map((l) => `<div><span><b>${esc(l.by)}</b> · ${esc(countLog(l, cnt, true))}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه مفيش حاجة.</p>'}</div>
   </section>`;
   stagger(el);
   tabs(el, 'staff', askedTab());
@@ -178,11 +179,11 @@ async function member(el, u, navigate) {
   title = isNew ? 'موظفة جديدة' : u.name;
   const perms = new Set(isNew ? PRESETS[0].perms : u.perms);
   let active = isNew ? true : u.active !== false;
-  const acts = isNew ? [] : (await db.all('log')).filter((l) => l.byId === u.id || (l.kind === 'staff' && l.ref === u.id)).sort((a, b) => b.at - a.at).slice(0, 15);
+  const acts = isNew ? [] : (await db.all('log')).filter((l) => l.byId === u.id || (l.kind === 'staff' && l.ref === u.id)).sort((a, b) => b.at - a.at).slice(0, 15), cnt = await drawerCounts();
 
   el.innerHTML = `
   <a class="crumb" href="#/staff">${icon('back')}الموظفين</a>
-  <div class="head"><div><h1>${isNew ? 'موظفة جديدة' : esc(u.name)}</h1><p>${isNew ? 'اكتبي اسمها واختاري لها رقم سري، وقوليلها عليه.' : `آخر دخول: ${when(u.lastAt)}`}</p></div></div>
+  <div class="head"><div><h1>${isNew ? 'موظفة جديدة' : esc(u.name)}</h1><p>${isNew ? 'اكتبي اسمها واختاري لها رقم سري، وقوليلها عليه.' : `آخر دخول: ${when(Math.max(u.lastAt || 0, acts.find((l) => l.byId === u.id && l.kind === 'staff' && l.text.startsWith('دخول'))?.at || 0))}`}</p></div></div>
   <div class="form">
     <div class="stack">
       <section class="card st stack" style="gap:12px">
@@ -194,7 +195,7 @@ async function member(el, u, navigate) {
       </section>
       ${isNew ? '' : `<section class="card st">
         <h2 class="sec">${icon('clock')}آخر حاجات عملتها</h2>
-        <div class="log">${acts.map((l) => `<div><span>${esc(l.text)}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه معملتش حاجة.</p>'}</div>
+        <div class="log">${acts.map((l) => `<div><span>${esc(countLog(l, cnt, true))}</span><time>${when(l.at)}</time></div>`).join('') || '<p class="hint">لسه معملتش حاجة.</p>'}</div>
       </section>
       <button class="btn btn--ghost st" id="sd" style="color:var(--bad);justify-self:start">${icon('trash')}امسحي الحساب</button>`}
     </div>

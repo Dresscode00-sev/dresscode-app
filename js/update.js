@@ -44,10 +44,12 @@ const TITLE = 'بينزل <em>تحديث</em>', NOTE = 'ثواني والبرن�
 async function shellUpdate() {
   const sh = window.dcShell;
   if (!sh?.checkUpdate || !navigator.onLine) return;
-  sh.onUpdate?.((s) => screen(s.state === 'install'
+  let over = false;
+  sh.onUpdate?.((s) => over || screen(s.state === 'install'
     ? { title: 'بيتثبت <em>التحديث</em>', text: 'البرنامج هيقفل ويفتح لوحده', pct: 100 }
     : { title: TITLE, text: NOTE, pct: s.pct ?? null }));
   await sh.checkUpdate().catch(() => {}); // لو فيه تحديث البرنامج بيقفل ويفتح لوحده، والسطر ده مش بيخلص
+  over = true; // البرنامج فتح: خبر متأخر ميغطيش على الشاشة
 }
 
 // ---------- نسخة البرنامج (service worker) ----------

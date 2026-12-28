@@ -47,7 +47,7 @@ export function openOriginal(photo, title = '') {
   z = 1; tx = 0; ty = 0;
   img.style.transform = '';
   const here = photo.original instanceof Blob;
-  img.src = urlFor(here ? photo.original : biggest(photo));
+  img.src = urlFor(here ? photo.original : biggest(photo), photo.id && `${photo.id}/${here ? 'o' : 'b'}`);
   img.alt = title;
   $('#pv-info').textContent = here ? `الأصل: \u2066${photo.w}×${photo.h}\u2069 · ${kb(photo.originalSize)}` : `أكبر نسخة (الأصل على الجهاز اللي اتصورت منه) · \u2066${Math.max(...Object.keys(photo.versions).map(Number))}\u2069 بكسل`;
   $('#pv').showModal();

@@ -99,7 +99,8 @@ export const feat = () => featNow; // آخر حالة اتقرت (للقايمة
 let curNow = DEFAULT_SETTINGS.currency; // عملة المحل، لأي رقم اتكتب من غير ما حد يحدد عملته
 export async function settings() {
   const s = await db.meta('settings', {});
-  curNow = s.currency || DEFAULT_SETTINGS.currency;
+  if (s.currency) s.currency = String(s.currency).replace(/[<>&"'`]/g, '').trim(); // بتتكتب في كل الشاشات
+  curNow = s.currency ||= DEFAULT_SETTINGS.currency;
   featNow = { ...DEFAULT_SETTINGS.feat, ...(s.feat || {}) };
   return { ...structuredClone(DEFAULT_SETTINGS), ...s, feat: { ...featNow }, auto: mergeAuto(s.auto), templates: { ...DEFAULT_SETTINGS.templates, ...(s.templates || {}) } };
 }
@@ -144,6 +145,22 @@ export async function saveDress(d) {
   return d;
 }
 
+// تعديل خانات بس على آخر نسخة: لو الفستان اتحجز أو اتسلّم والصفحة مفتوحة، حالته الجديدة بتفضل
+export async function patchDress(id, ch) {
+  const ok = await db.edit('dresses', id, (r) => {
+    if (!r) return undefined;
+    const n = { ...r, ...ch, updatedAt: Date.now() };
+    for (const k of Object.keys(ch)) if (ch[k] === undefined) delete n[k];
+    return n;
+  });
+  if (!ok) return null;
+  const d = await db.get('dresses', id);
+  if (ch.code) for (const b of await db.byIndex('bookings', 'dressId', id)) if (b.dressCode !== d.code) await db.edit('bookings', b.id, (x) => (x ? { ...x, dressCode: d.code } : undefined));
+  await db.setMeta('siteDirty', true);
+  await log('dress', id, `تعديل فستان ${d.code}`);
+  return d;
+}
+
 export async function deleteDress(d) {
   must('dress.delete');
   const active = (await db.byIndex('bookings', 'dressId', d.id)).filter((b) => b.status === 'reserved' || b.status === 'out');
@@ -159,14 +176,27 @@ export async function log(kind, ref, text) {
   await db.put('log', { id: uid(), at: Date.now(), kind, ref, text, by: user()?.name || 'الأدمن', byId: user()?.id || null });
 }
 
+// الأرقام العربي (٠-٩) والفارسي (۰-۹) بتبقى 0-9
+export const latin = (v) => String(v ?? '').replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (c) => c.charCodeAt(0) - 0x6f0);
+// أي مبلغ مكتوب بإيد: ١٬٥٠٠ و 1,500 = 1500، و ٥٠٫٥ = 50.5. فاضي أو كلام = null
+export function num(v) {
+  const t = latin(v).replace(/٫/g, '.').replace(/[٬\s]/g, '').replace(/[,،](?=\d{3}(\D|$))/g, '').replace(/[,،]/g, '.').replace(/[^\d.]/g, '');
+  const n = parseFloat(t); return Number.isFinite(n) ? n : null;
+}
+// للبحث: حروف متشابهة (أ/ا، ة/ه، ى/ي) والأرقام العربي واحدة
+export const norm = (v) => latin(v).toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/[ً-ْـ]/g, '').replace(/\s+/g, ' ').trim();
+
 // أرقام مصر: 01xxxxxxxxx → 201xxxxxxxxx (الصيغة اللي الواتساب عايزها)
 export function normalizePhone(v) {
-  let p = String(v || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
-  p = p.replace(/[^\d+]/g, '').replace(/^\+/, '');
+  let p = latin(v).replace(/[^\d+]/g, '').replace(/^\+/, '');
+  if (/^00[1-9]/.test(p)) p = p.slice(2);          // 0020… و 00966…
+  if (/^2001\d{9}$/.test(p)) p = '2' + p.slice(2);  // +20 01…
   if (/^01\d{9}$/.test(p)) p = '2' + p;
-  if (/^0020/.test(p)) p = p.slice(2);
+  if (/^1[0125]\d{8}$/.test(p)) p = '20' + p;       // من غير الصفر
   return p;
 }
-export const validPhone = (p) => /^\d{10,15}$/.test(p);
+export const validPhone = (p) => /^[1-9]\d{9,14}$/.test(p) && (!p.startsWith('201') || /^201\d{9}$/.test(p));
+// زي ما بيتكتب: مصر 01…، وبرة مصر +كود البلد
+export const showPhone = (p) => { p = String(p || ''); return !p ? '' : /^20\d/.test(p) ? '0' + p.slice(2) : /^[1-9]\d{9,14}$/.test(p) ? '+' + p : p; };
 
 export const money = (n, cur = curNow) => (n == null || n === '' ? '—' : `${Number(n).toLocaleString('ar-EG-u-nu-latn')} ${cur}`);

@@ -26,23 +26,23 @@ export const deleteTask = (t) => db.del('tasks', t.id);
 // بترجع اسم الفستان لو رجع متاح (آخر تصليح فيه خلص)
 export async function doneTask(t, on = true) {
   if (!canTask()) throw new Error('مش مسموح: محتاجة صلاحية من صاحبة المحل');
-  await db.put('tasks', { ...t, done: on ? Date.now() : null, doneBy: on ? user()?.name || 'الأدمن' : null, updatedAt: Date.now() });
+  await db.edit('tasks', t.id, (cur) => (cur ? { ...cur, done: on ? Date.now() : null, doneBy: on ? user()?.name || 'الأدمن' : null, updatedAt: Date.now() } : undefined));
   if (on) await log('task', t.id, `${t.kind === 'fit' ? 'بروفة تمت' : 'تعديل خلص'}${t.code ? ' ' + t.code : ''}`);
   if (!on || t.bookingId || !t.dressId || !(can('dress.status') || can('dress.edit'))) return null;
   const d = await db.get('dresses', t.dressId);
   const left = (await db.all('tasks')).some((x) => x.dressId === t.dressId && !x.bookingId && !x.done && x.id !== t.id);
   if (d?.status !== 'alteration' || left) return null;
-  d.status = 'available'; d.updatedAt = Date.now(); await db.put('dresses', d); await db.setMeta('siteDirty', true);
+  await db.edit('dresses', d.id, (x) => (x ? { ...x, status: 'available', updatedAt: Date.now() } : undefined)); await db.setMeta('siteDirty', true);
   return d.code;
 }
 // التعديلات المكتوبة في فورم الحجز بتبقى مهمة لوحدها، آخرها قبل الاستلام بيوم
 export async function syncAlter(b) {
   const id = 'alt-' + b.id, old = await db.get('tasks', id), text = (b.alter || '').trim();
   if (!text) { if (old && !old.done) await db.del('tasks', id); return; }
-  if (old?.done || !canTask()) return;
+  if ((old?.done && old.text === text && old.dressId === b.dressId) || !canTask()) return;
   const before = addDays(b.pickup, -1), date = before < today() ? b.pickup : before;
   if (old && old.text === text && old.dressId === b.dressId && (old.date <= b.pickup)) return;
-  await saveTask({ ...(old || {}), id, kind: 'alt', bookingId: b.id, dressId: b.dressId, customerId: b.customerId, code: b.dressCode, text, date: old && old.date <= b.pickup ? old.date : date, who: old?.who || '', whoName: old?.whoName || '' });
+  await saveTask({ ...(old || {}), id, done: null, doneBy: null, kind: 'alt', bookingId: b.id, dressId: b.dressId, customerId: b.customerId, code: b.dressCode, text, date: old && old.date <= b.pickup ? old.date : date, who: old?.who || '', whoName: old?.whoName || '' });
 }
 // كل المفتوح دلوقتي مع حجزه: للرئيسية وشاشة البروفات
 export async function openTasks() {

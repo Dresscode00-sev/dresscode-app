@@ -3,10 +3,10 @@ import { esc, icon, $, toast, confirmBox, modal, stagger } from '../ui.js';
 import { db } from '../db.js';
 import { user, enabled, isOwner, soloName, lock, forgetMe, usesPassword, accountPassword, ownerId, people } from '../auth.js';
 import { avatar, askPin, changePinModal } from '../lock.js';
-import { connected, cloudInfo, cloudState, onCloud, syncNow, unlink, adminLogin, shopBlocked } from '../cloud.js';
+import { connected, cloudInfo, cloudState, onCloud, syncNow, unsent, unlink, adminLogin, shopBlocked } from '../cloud.js';
 import { makeBackup, backupName, download, readBackup, restoreBackup, counts } from '../backup.js';
 import { settings } from '../store.js';
-import { adminOnce } from '../remember.js';
+import { adminOnce, remember, forgetAdmin } from '../remember.js';
 
 export const title = 'حسابي';
 
@@ -139,7 +139,8 @@ export function backupFlow(shop = '') {
         const blob = await makeBackup(a, { shop });
         download(blob, backupName(shop));
         await db.setMeta('lastBackup', Date.now()).catch(() => {});
-        toast(`النسخة نزلت (${(blob.size / 1048576).toFixed(1)} ميجا). احتفظي بيها برة الجهاز`, 'ok', 5000);
+        if (blob.missing) toast(`النسخة نزلت، بس ${blob.missing} صورة على السحابة مانزلتش جواها. نزّليها تاني والنت شغال`, 'bad', 8000);
+        else toast(`النسخة نزلت (${(blob.size / 1048576).toFixed(1)} ميجا). احتفظي بيها برة الجهاز`, 'ok', 5000);
         done(true);
       } catch (e) { m.textContent = e.message; btn.disabled = false; btn.innerHTML = `${icon('download')}نزّلي الملف`; }
     };
@@ -170,8 +171,10 @@ export function restoreFlow() {
         done(true);
         setTimeout(async () => {
           if (!(await confirmBox('ترجّعي النسخة دي؟', msg, { ok: 'رجّعيها' }))) return;
-          if (connected()) await unlink().catch(() => {});
-          await restoreBackup(b);
+          try {
+            if (connected()) await unlink().catch(() => {});
+            await restoreBackup(b);
+          } catch (e) { toast(`النسخة مرجعتش: ${e.message}. اللي على الجهاز زي ما هو`, 'bad', 8000); return; }
           toast('النسخة رجعت. البرنامج هيفتح من الأول');
           setTimeout(() => location.reload(), 900);
         }, 220);
@@ -182,10 +185,13 @@ export function restoreFlow() {
 
 // ---------- الخروج من الجهاز ----------
 async function wipeDevice() {
+  // إشعارات المحل متفضلش توصل لجهاز خرج منه (قبل فصل السحابة، عشان السيرفر يعرف)
+  await Promise.race([import('../push.js').then((p) => p.off()).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   await window.dcShell?.wa?.unlink().catch(() => {}); // واتساب المحل ميفضلش مربوط على جهاز خرج منه
   if (connected()) await unlink().catch(() => {});
   await db.clearAll();
   await forgetMe();
+  forgetAdmin(); remember(false); sessionStorage.removeItem('dc.admin.once'); localStorage.removeItem('dc.trash');
   sessionStorage.removeItem('dc.solo');
   sessionStorage.removeItem('dc.session');
   localStorage.removeItem('dc.sb');
@@ -193,15 +199,18 @@ async function wipeDevice() {
   location.reload();
 }
 
+// تعديلات لسه على الجهاز ده بس (شغلها أو شغل موظفة)؟ الخروج بيقف لحد ما تترفع
+async function stillHere() {
+  const { n, names } = await unsent(); if (!n) return false;
+  syncNow();
+  await confirmBox('لسه فيه تعديلات مترفعتش', `فيه ${n} تعديل على الجهاز ده لسه مطلعش على السحابة. ${names.length ? `منهم شغل ${names.join(' و')}: كل واحدة تدخل برقمها والنت شغال وهيترفع.` : 'استني النت يرفعهم.'} لو خرجتي دلوقتي هيضيعوا.`, { ok: 'تمام', tone: 'gold' });
+  return true;
+}
+
 async function logoutFlow(shop) {
   if (!isOwner()) return lock();
   if (connected() && !shopBlocked()) {
-    const st = cloudState();
-    if (st.pending) {
-      syncNow();
-      await confirmBox('لسه فيه تعديلات مترفعتش', `فيه ${st.pending} تعديل على الجهاز ده لسه مطلعش على السحابة. استني النت يرفعهم (أو دوسي زامني)، وبعدين اخرجي. لو خرجتي دلوقتي هيضيعوا.`, { ok: 'تمام', tone: 'gold' });
-      return;
-    }
+    if (await stillHere()) return;
     if (!(await confirmBox('تخرجي من الجهاز ده؟', 'بيانات المحل هتتشال من الجهاز ده بس، وهتفضل على السحابة. تقدري تدخلي تاني باليوزر والباسورد.', { ok: 'اخرجي' }))) return;
   } else {
     if (!(await confirmBox('البيانات على الجهاز ده بس', (connected() ? 'المحل لسه مستني الموافقة، فمفيش حاجة اترفعت على السحابة. ' : '') + 'لو خرجتي من غير نسخة احتياطي، كل الفساتين والحجوزات والفلوس هتضيع ومش هترجع. هننزّل نسخة الأول.', { ok: 'نزّلي نسخة وكمّلي', tone: 'gold' }))) return;
@@ -209,5 +218,6 @@ async function logoutFlow(shop) {
     if (!(await confirmBox('النسخة نزلت. تمسحي الجهاز؟', 'اتأكدي إن الملف نزل وإنك فاكرة الباسورد بتاعه. بعد كده الجهاز هيتفضى خالص.', { ok: 'امسحي واخرجي' }))) return;
   }
   if (enabled() && !(await askPin('عشان تخرجي من الجهاز ده'))) return;
+  if (connected() && !shopBlocked() && await stillHere()) return;
   await wipeDevice();
 }

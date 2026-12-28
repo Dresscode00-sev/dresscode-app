@@ -1,6 +1,6 @@
 // الأجهزة المتصلة: الموبايل يعرف إن برنامج الكمبيوتر شغال على نفس المحل، والعكس.
 // بتظهر كزرار صغير (فوق في الموبايل، وتحت في قايمة الكمبيوتر)، والدوسة بتفتح التفاصيل.
-import { $, $$, icon, modal, toast } from './ui.js';
+import { $, $$, esc, icon, modal, toast } from './ui.js';
 import { onCloud, cloudState, connected, syncWait, KIND } from './cloud.js';
 
 const other = KIND === 'phone' ? 'pc' : 'phone';
@@ -46,7 +46,7 @@ function open() {
   (box, done) => {
     off = onCloud((s) => {
       $('#dl-b', box).innerHTML = `${row(KIND, s)}${row(other, s)}
-        <div class="dl-row" data-on="${s.phase === 'synced' || s.phase === 'syncing' ? 1 : 0}">${icon('refresh')}<span><b>آخر تحديث للبيانات</b><small>${s.last ? ago(s.last) : 'لسه'}${s.pending ? ` · ${s.pending} لسه هيترفع` : ''}${s.error ? ` · ${s.error}` : ''}</small></span><i></i></div>`;
+        <div class="dl-row" data-on="${s.phase === 'synced' || s.phase === 'syncing' ? 1 : 0}">${icon('refresh')}<span><b>آخر تحديث للبيانات</b><small>${s.last ? ago(s.last) : 'لسه'}${s.pending ? ` · ${s.pending} لسه هيترفع` : ''}${s.error ? ` · ${esc(s.error)}` : ''}</small></span><i></i></div>`;
     });
     $('[data-no]', box).onclick = () => done();
     $('#dl-go', box).onclick = async (e) => { const b = e.currentTarget; b.disabled = true; await syncWait(); b.disabled = false; toast(cloudState().phase === 'synced' ? 'البيانات محدثة' : 'مقدرتش أحدّث. اتأكدي من النت', cloudState().phase === 'synced' ? 'ok' : 'bad'); };

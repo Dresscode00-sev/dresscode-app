@@ -81,20 +81,36 @@ export function toast(text, tone = 'ok', ms = 2600, act = null) {
   }
   $('#toasts').appendChild(t);
   const tm = setTimeout(out, ms);
+  lift();
+}
+// التنبيه فوق أي نافذة مفتوحة (النافذة في طبقة لوحدها فوق الصفحة كلها)
+function lift() {
+  const b = $('#toasts'); if (!b?.childElementCount || !b.showPopover) return;
+  try { b.popover = 'manual'; if (b.matches(':popover-open')) b.hidePopover(); b.showPopover(); } catch { /* المتصفح قديم: بيفضل مكانه */ }
 }
 
 // نافذة: بترجع Promise بالنتيجة
+let live = null;
 export function modal(html, setup) {
+  live?.end(); // نافذة لسه بتتقفل أو اتنسيت مفتوحة: بتخلص دلوقتي بدل ما تقفل اللي بعدها
   // كل نافذة بتاخد حاوية جديدة، عشان أحداث النافذة اللي قبلها متشتغلش فيها
   const dlg = $('#modal'), old = $('#modal-in'), box = old.cloneNode(false);
   old.replaceWith(box);
   box.innerHTML = html;
   return new Promise((resolve) => {
-    const done = (v) => { dlg.classList.add('is-closing'); setTimeout(() => { dlg.close(); dlg.classList.remove('is-closing'); resolve(v); }, reduced() ? 0 : 180); };
-    dlg.onclick = (e) => { if (e.target === dlg) done(null); };
+    const me = { v: null, t: 0, end() { if (live !== me) return; live = null; clearTimeout(me.t); dlg.classList.remove('is-closing'); resolve(me.v); } };
+    live = me;
+    // دوستين ورا بعض: أول واحدة بس هي اللي بتتحسب
+    const done = (v) => { if (me.t || live !== me) return; me.v = v; dlg.classList.add('is-closing'); me.t = setTimeout(() => { if (live !== me) return; dlg.close(); me.end(); }, reduced() ? 0 : 180); };
+    // تحديد كلام بالماوس وسابته برة النافذة: دي مش دوسة برة
+    let out = true;
+    dlg.onpointerdown = (e) => { out = e.target === dlg; };
+    dlg.onclick = (e) => { if (e.target === dlg && out) done(null); };
     dlg.oncancel = (e) => { e.preventDefault(); done(null); };
+    dlg.onclose = () => { if (!dlg.open) me.end(); }; // اتقفلت من برة (قفل البرنامج)
     setup?.(box, done);
-    dlg.showModal(); sound('open');
+    if (!dlg.open) dlg.showModal();
+    sound('open'); lift();
   });
 }
 

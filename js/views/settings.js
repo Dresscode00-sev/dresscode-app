@@ -1,6 +1,6 @@
 // الإعدادات: المظهر (على الجهاز ده لأي حد)، وإعدادات المحل (بصلاحية الإعدادات)، والجهاز والبيانات.
 import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
-import { settings, saveSettings, dresses, saveDress, DEFAULT_TEMPLATES, sortSizes, site, saveSite, normalizePhone, validPhone, money } from '../store.js';
+import { settings, saveSettings, dresses, patchDress, DEFAULT_TEMPLATES, sortSizes, site, saveSite, normalizePhone, validPhone, money } from '../store.js';
 import { TEMPLATE_LABELS } from '../bookings.js';
 import { DEFAULT_TERMS } from '../receipt.js';
 import { VERSION } from '../main.js';
@@ -113,7 +113,7 @@ export async function render(el) {
       </section>
       <section class="card st stack" style="gap:12px;">
         <h2 class="sec" style="margin:0">${icon('print')}شروط العقد المطبوع</h2>
-        <p class="hint" style="margin:0">بتتطبع في عقد الإيجار تحت تفاصيل الحجز، وكل سطر شرط لوحده. العميلة بتمضي تحتها. ${s.receiptTerms != null && s.receiptTerms !== DEFAULT_TERMS ? `<button type="button" class="hint" id="terms-reset" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</p>
+        <p class="hint" style="margin:0">بتتطبع في عقد الإيجار تحت تفاصيل الحجز، وكل سطر شرط لوحده. العميلة بتمضي تحتها. <button type="button" class="hint" id="terms-reset"${s.receiptTerms != null && s.receiptTerms !== DEFAULT_TERMS ? '' : ' hidden'} style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button></p>
         <textarea class="in" id="terms" rows="6">${esc(s.receiptTerms ?? DEFAULT_TERMS)}</textarea>
       </section>`,
     msgs: () => `
@@ -121,7 +121,7 @@ export async function render(el) {
       <section class="card st stack" style="gap:12px;grid-column:1/-1">
         <h2 class="sec" style="margin:0">${icon('wa')}رسايل الواتساب</h2>
         <p class="hint" style="margin:0">الكلام اللي بين القوسين البرنامج بيحط مكانه البيانات الحقيقية: {الاسم} {الكود} {المناسبة} {الاستلام} {الرجوع} {يوم_الاستلام} {يوم_الرجوع} {ميعاد_البروفة} {الإكسسوارات} {المدفوع} {الباقي} {التأمين} {الخصم} {المديونية} {سبب_الخصم} {رقم_الحجز} {العنوان}</p>
-        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} ${s.templates[k] !== DEFAULT_TEMPLATES[k] ? `<button type="button" class="hint" data-treset="${k}" style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button>` : ''}</label><textarea class="in wa-box" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))">${Object.entries(TEMPLATE_LABELS).map(([k, l]) => `<div class="f"><label for="tp-${k}">${l} <button type="button" class="hint" data-treset="${k}"${s.templates[k] !== DEFAULT_TEMPLATES[k] ? '' : ' hidden'} style="border:0;background:none;cursor:pointer;text-decoration:underline">رجّعي الأصلي</button></label><textarea class="in wa-box" id="tp-${k}" data-tpl="${k}" rows="7">${esc(s.templates[k])}</textarea></div>`).join('')}</div>
       </section>`,
     device: () => `
       ${isOwner() ? `<section class="card st stack" style="gap:12px">
@@ -164,8 +164,10 @@ export async function render(el) {
     if (tab === 'device') navigator.storage?.estimate?.().then((q) => { const b = $('#d-size', body); if (b && q.usage) b.textContent = `المساحة المستعملة على الجهاز: ${(q.usage / 1048576).toFixed(1)} ميجا`; }).catch(() => {});
   };
   paint(true);
-  const save = async () => { await saveSettings(s); };
-  const setCur = async (v) => { s.currency = v; await save(); $('#cur-p', el).textContent = money(1500, v); toast('العملة اتغيرت'); };
+  // كل تغيير بيتكتب على آخر نسخة: إعداد اتغير من جهاز تاني والصفحة مفتوحة مابيرجعش زي الأول
+  const save = async (fn) => { const now = await settings(); fn(now); await saveSettings(now); Object.assign(s, await settings()); };
+  const saveWeb = async (fn) => { const now = await site(); fn(now); await saveSite(now); Object.assign(web, now); };
+  const setCur = async (v) => { await save((x) => { x.currency = v; }); v = s.currency; $('#cur-p', el).textContent = money(1500, v); toast('العملة اتغيرت'); };
   el.addEventListener('change', async (e) => {
     const t = e.target;
     if (t.id === 'p-start') { P.set({ start: t.value }); toast('اتحفظ'); return; }
@@ -177,20 +179,22 @@ export async function render(el) {
       const k = t.dataset.brand; let v = t.value.trim();
       if (k === 'name' && !v) { toast('اسم المحل مينفعش يبقى فاضي', 'bad'); t.value = web.brand.name; return; }
       if (k === 'whatsapp' && v) { v = normalizePhone(v); if (!validPhone(v)) { toast('رقم الواتساب مش مظبوط', 'bad'); t.value = web.brand.whatsapp; return; } t.value = v; }
-      web.brand[k] = v; await saveSite(web); toast('اتحفظ'); return;
+      await saveWeb((x) => { x.brand[k] = v; }); toast('اتحفظ'); return;
     }
-    if (t.dataset.num) { s[t.dataset.num] = Math.max(0, Math.min(14, parseInt(t.value, 10) || 0)); t.value = s[t.dataset.num]; await save(); toast('اتحفظ'); return; }
-    if (t.id === 'terms') { s.receiptTerms = t.value; await save(); toast('اتحفظت الشروط'); paint(); return; }
-    if (t.dataset.tpl) { s.templates[t.dataset.tpl] = t.value; await save(); toast('اتحفظت الرسالة'); paint(); return; }
+    if (t.dataset.num) { const n = Math.max(0, Math.min(14, parseInt(t.value, 10) || 0)); t.value = n; await save((x) => { x[t.dataset.num] = n; }); toast('اتحفظ'); return; }
+    if (t.id === 'terms') { await save((x) => { x.receiptTerms = t.value; }); $('#terms-reset', el).hidden = t.value === DEFAULT_TERMS; toast('اتحفظت الشروط'); return; }
+    if (t.dataset.tpl) { const k = t.dataset.tpl; await save((x) => { x.templates[k] = t.value; }); $(`[data-treset="${k}"]`, el).hidden = t.value === DEFAULT_TEMPLATES[k]; toast('اتحفظت الرسالة'); return; }
     if (t.dataset.tn) {
       const old = s.types[t.dataset.tn].name, v = t.value.trim();
       if (!v || s.types.some((x, i) => x.name === v && i != t.dataset.tn)) { toast('الاسم ده فاضي أو موجود قبل كده', 'bad'); t.value = old; return; }
-      s.types[t.dataset.tn].name = v; await save();
+      const mine = used.filter((x) => x.type === old);
+      if (mine.length && !can('dress.edit')) { toast(`في ${mine.length} فستان من النوع ده، وتغيير اسمه محتاج صلاحية تعديل الفساتين كمان`, 'bad', 5000); t.value = old; return; }
+      await save((x) => { const y = x.types.find((z) => z.name === old); if (y) y.name = v; });
       // الفساتين اللي من النوع ده بتاخد الاسم الجديد
-      for (const d of used.filter((x) => x.type === old)) { d.type = v; await saveDress(d); }
+      for (const d of mine) { d.type = v; await patchDress(d.id, { type: v }); }
       toast('اتحفظ');
     }
-    if (t.dataset.tp) { const v = t.value.trim().toUpperCase(); if (s.types.some((x, i) => x.prefix === v && i != t.dataset.tp)) { toast('الحرف ده مستخدم لنوع تاني', 'bad'); t.value = s.types[t.dataset.tp].prefix; return; } s.types[t.dataset.tp].prefix = v; await save(); toast('اتحفظ'); }
+    if (t.dataset.tp) { const v = t.value.trim().toUpperCase(); if (s.types.some((x, i) => x.prefix === v && i != t.dataset.tp)) { toast('الحرف ده مستخدم لنوع تاني', 'bad'); t.value = s.types[t.dataset.tp].prefix; return; } if (!v) { t.value = s.types[t.dataset.tp].prefix; return; } const nm = s.types[t.dataset.tp].name; await save((x) => { const y = x.types.find((z) => z.name === nm); if (y) y.prefix = v; }); toast('اتحفظ'); }
   });
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -200,14 +204,14 @@ export async function render(el) {
     if (b.id === 'd-bk') { if (await backupFlow(cloudInfo()?.shopName || web.brand.name)) paint(); return; }
     if (b.id === 'd-rs') { restoreFlow(); return; }
     if (b.id === 'd-forget') { remember(false); forgetMe(); paint(); toast('اتنسى. الدخول الجاي بالباسورد'); return; }
-    if (b.id === 't-add') { const used2 = new Set(s.types.map((t) => t.prefix)); s.types.push({ name: 'نوع جديد', prefix: [...'KHAMNPRTVXYZ'].find((c) => !used2.has(c)) || 'X' }); await save(); paint(); }
-    if (b.dataset.tdel) { const t = s.types[b.dataset.tdel]; const n = used.filter((d) => d.type === t.name).length; if (n) { toast(`في ${n} فستان من النوع ده، غيّري نوعهم الأول`, 'bad'); return; } if (await confirmBox(`تمسحي نوع ${t.name}؟`, 'هيختفي من البرنامج ومن فلاتر الموقع.', { ok: 'امسحي' })) { s.types.splice(b.dataset.tdel, 1); await save(); paint(); } }
-    if (b.id === 'terms-reset') { s.receiptTerms = DEFAULT_TERMS; await save(); paint(); toast('رجعت الشروط الأصلية'); return; }
-    if (b.dataset.treset) { s.templates[b.dataset.treset] = DEFAULT_TEMPLATES[b.dataset.treset]; await save(); paint(); toast('رجعت الرسالة الأصلية'); }
-    if (b.dataset.mdel) { if (s.methods.length < 2) { toast('لازم تفضل طريقة دفع واحدة على الأقل', 'bad'); return; } s.methods.splice(b.dataset.mdel, 1); await save(); paint(); }
-    if (b.id === 'm-add') { const v = $('#m-new', el).value.trim(); if (v && !s.methods.includes(v)) { s.methods.push(v); await save(); paint(); toast(`اتضافت ${v}`); } }
-    if (b.dataset.zdel) { const z = s.sizes[b.dataset.zdel]; const n = used.filter((d) => d.sizes?.includes(z)).length; if (n && !(await confirmBox(`تمسحي مقاس ${z}؟`, `في ${n} فستان عليهم المقاس ده. هيفضل مكتوب عليهم، بس مش هيظهر في الاختيارات وانتي بتضيفي فستان جديد.`, { ok: 'امسحي' }))) return; s.sizes.splice(b.dataset.zdel, 1); await save(); paint(); }
-    if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { s.sizes = sortSizes([...s.sizes, v]); await save(); paint(); toast(`اتضاف مقاس ${v}`); } }
+    if (b.id === 't-add') { const used2 = new Set(s.types.map((t) => t.prefix)); let nm = 'نوع جديد'; for (let i = 2; s.types.some((x) => x.name === nm); i++) nm = `نوع جديد ${i}`; await save((x) => { x.types.push({ name: nm, prefix: [...'KHAMNPRTVXYZ'].find((c) => !used2.has(c)) || 'X' }); }); paint(); }
+    if (b.dataset.tdel) { const t = s.types[b.dataset.tdel]; const n = used.filter((d) => d.type === t.name).length; if (n) { toast(`في ${n} فستان من النوع ده، غيّري نوعهم الأول`, 'bad'); return; } if (await confirmBox(`تمسحي نوع ${t.name}؟`, 'هيختفي من البرنامج ومن فلاتر الموقع.', { ok: 'امسحي' })) { await save((x) => { x.types = x.types.filter((z) => z.name !== t.name); }); paint(); } }
+    if (b.id === 'terms-reset') { await save((x) => { x.receiptTerms = DEFAULT_TERMS; }); paint(); toast('رجعت الشروط الأصلية'); return; }
+    if (b.dataset.treset) { await save((x) => { x.templates[b.dataset.treset] = DEFAULT_TEMPLATES[b.dataset.treset]; }); paint(); toast('رجعت الرسالة الأصلية'); }
+    if (b.dataset.mdel) { if (s.methods.length < 2) { toast('لازم تفضل طريقة دفع واحدة على الأقل', 'bad'); return; } const mt = s.methods[b.dataset.mdel]; await save((x) => { x.methods = x.methods.filter((z) => z !== mt); }); paint(); }
+    if (b.id === 'm-add') { const v = $('#m-new', el).value.trim(); if (v && !s.methods.includes(v)) { await save((x) => { x.methods = [...new Set([...x.methods, v])]; }); paint(); toast(`اتضافت ${v}`); } }
+    if (b.dataset.zdel) { const z = s.sizes[b.dataset.zdel]; const n = used.filter((d) => d.sizes?.includes(z)).length; if (n && !(await confirmBox(`تمسحي مقاس ${z}؟`, `في ${n} فستان عليهم المقاس ده. هيفضل مكتوب عليهم، بس مش هيظهر في الاختيارات وانتي بتضيفي فستان جديد.`, { ok: 'امسحي' }))) return; await save((x) => { x.sizes = x.sizes.filter((y) => y !== z); }); paint(); }
+    if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { await save((x) => { x.sizes = sortSizes([...new Set([...x.sizes, v])]); }); paint(); toast(`اتضاف مقاس ${v}`); } }
   });
   return () => offWa();
 }

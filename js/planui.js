@@ -1,6 +1,6 @@
 // تقسيط الباقي: الكارت اللي في الحجز ونافذة المواعيد. الحساب نفسه في payplan.js
 import { esc, icon, $, $$, modal, toast } from './ui.js';
-import { money } from './store.js';
+import { money, num as toNum } from './store.js';
 import { savePlan } from './bookings.js';
 import { canAny } from './auth.js';
 import { db } from './db.js';
@@ -9,7 +9,7 @@ import { planRows, splitPlan, planError, mergePlan, EVERY } from './payplan.js';
 import { today, addDays, fmt, short, rel } from './dates.js';
 
 export const canPlan = () => canAny(['booking.pay', 'booking.edit']);
-const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; };
+const num = (v) => toNum(v) || 0;
 
 // جوه كارت الفلوس في الحجز
 export function planHTML(b, m, s) {

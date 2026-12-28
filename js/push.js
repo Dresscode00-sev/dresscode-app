@@ -2,7 +2,7 @@
 // الإشعار بيوصل حتى والبرنامج مقفول، ومن غير أسامي عملاء (بيبان على الشاشة وهي مقفولة).
 import { $, icon, toast } from './ui.js';
 import { db } from './db.js';
-import { can, canAny, isOwner } from './auth.js';
+import { can, canAny, isOwner, user } from './auth.js';
 import { connected, cloudState, syncWait, onCloud, call, PROJECT } from './cloud.js';
 import { allBookings, isLate } from './bookings.js';
 import { DEV } from './dev.js';
@@ -26,9 +26,9 @@ async function lateCheck() {
 }
 export function initPush() {
   onCloud((s) => { if (s.phase === 'synced') lateCheck().catch(() => {}); });
-  // الاشتراك ممكن يتغير لوحده، والصلاحيات كمان: بيتجدد مرة كل يوم
-  let done = false;
-  onCloud(async (s) => { if (done || s.phase !== 'synced' || !able) return; done = true; const c = await db.meta('push', null); if (c?.on && Notification.permission === 'granted') save(c.kinds, false).catch(() => {}); });
+  // الاشتراك ممكن يتغير لوحده، والصلاحيات كمان: بيتجدد مع كل فتحة، ومع كل واحدة بتدخل (كل واحدة ليها اللي يخصها)
+  let done = null;
+  onCloud(async (s) => { const id = user()?.id || 'owner'; if (done === id || s.phase !== 'synced' || !able) return; done = id; const c = await db.meta('push', null); if (c?.on && Notification.permission === 'granted') save(c.kinds, false).catch(() => {}); });
 }
 async function save(kinds, ask) {
   const reg = await navigator.serviceWorker.ready;
@@ -42,7 +42,7 @@ async function save(kinds, ask) {
   await call(null, 'save_push', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_kinds: kinds.join(','), p_dev: DEV });
   await db.setMeta('push', { on: true, kinds });
 }
-async function off() {
+export async function off() {
   const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
   if (sub) { await call(null, 'drop_push', { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
   await db.setMeta('push', { ...(await db.meta('push', {})), on: false });

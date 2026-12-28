@@ -1,6 +1,6 @@
 // دوّري في كل حاجة: فستان أو عميلة أو حجز أو شاشة، من مكان واحد. (Ctrl+K على الكمبيوتر)
 import { esc, icon, $, reduced } from './ui.js';
-import { dresses, statusOf, normalizePhone } from './store.js';
+import { dresses, statusOf, normalizePhone, norm, showPhone } from './store.js';
 import { can, canAny, signedIn } from './auth.js';
 import { feat } from './store.js';
 import { loadCtx, dressThumb } from './bookui.js';
@@ -8,7 +8,6 @@ import { allBookings, isActive, isLate, BSTATUS } from './bookings.js';
 import { short } from './dates.js';
 
 let dlg, data, items = [], at = 0;
-const norm = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
 
 function actions() {
   return [
@@ -41,7 +40,7 @@ function find(v) {
     .map((d) => ({ t: d.code, s: [d.name, d.type, d.sizes?.length && 'مقاس ' + d.sizes.join('، ')].filter(Boolean).join(' · '), img: dressThumb(d, ctx), pill: statusOf(d.status), to: 'dress/' + d.id }));
   const hitC = (c) => c && (norm(c.name).includes(x) || (digits.length >= 3 && c.phone?.includes(digits)));
   const C = can('customer.view') ? [...ctx.customers.values()].filter(hitC).slice(0, 5)
-    .map((c) => ({ t: c.name || 'من غير اسم', s: '0' + String(c.phone || '').replace(/^20/, ''), ltr: 1, ic: 'user', to: 'customer/' + c.id })) : [];
+    .map((c) => ({ t: c.name || 'من غير اسم', s: showPhone(c.phone), ltr: 1, ic: 'user', to: 'customer/' + c.id })) : [];
   const B = bs.filter((b) => String(b.no) === x.replace('#', '') || norm(b.dressCode).includes(x) || hitC(ctx.customers.get(b.customerId)))
     .sort((a, b) => isActive(b) - isActive(a) || b.createdAt - a.createdAt).slice(0, 5)
     .map((b) => ({ t: `حجز #${b.no}`, s: `${ctx.customers.get(b.customerId)?.name || ''} · ${b.dressCode} · ${short(b.pickup)}`, ic: 'calendar', pill: isLate(b) ? { tone: 'bad', label: 'متأخر' } : BSTATUS[b.status], to: 'booking/' + b.id }));

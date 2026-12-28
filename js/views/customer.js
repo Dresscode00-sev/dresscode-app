@@ -1,10 +1,10 @@
 // عميلة واحدة: بياناتها، صورة البطاقة (محمية)، حجوزاتها وفلوسها.
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, tabs, tabBar, askedTab } from '../ui.js';
 import { db, onChange } from '../db.js';
-import { settings, money, normalizePhone, validPhone } from '../store.js';
+import { settings, money, normalizePhone, validPhone, latin } from '../store.js';
 import { PAY, waLink } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
-import { customerStats, showPhone, initials, saveCustomer, phoneTaken, deleteCustomer, saveIdCard, idCards, idCardBlob, deleteIdCard, logIdView, TAG_SUGGEST } from '../customers.js';
+import { customerStats, showPhone, initials, patchCustomer, phoneTaken, deleteCustomer, saveIdCard, idCards, idCardBlob, deleteIdCard, logIdView, TAG_SUGGEST } from '../customers.js';
 import { urlFor } from '../images.js';
 import { hue } from './customers.js';
 import { can, enabled, canOpenIds } from '../auth.js';
@@ -26,8 +26,9 @@ export async function render(el, params, { navigate }) {
   const freeUrls = () => { Object.values(urls).forEach((u) => u.startsWith('blob:') && URL.revokeObjectURL(u)); urls = {}; };
   const edit = can('customer.edit'), idAdd = can('id.add'), idView = can('id.view');
 
+  let pend = {}; // خانات اتكتبت ولسه بتتحفظ
   async function load() {
-    c = await db.get('customers', c.id) || c; c.tags ||= [];
+    c = { ...(await db.get('customers', c.id) || c), ...pend }; c.tags ||= [];
     x = (await customerStats()).get(c.id);
     ctx = await loadCtx();
     cards = await idCards(c.id);
@@ -46,11 +47,11 @@ export async function render(el, params, { navigate }) {
       <span class="ava ava--lg" style="--h:${hue(c.id)}">${esc(initials(c.name))}</span>
       <div class="chead__b">
         <h1>${esc(c.name || 'من غير اسم')}</h1>
-        <p><a class="in--ltr" href="tel:+${esc(c.phone)}">${esc(showPhone(c.phone))}</a>${c.phone2 ? ` · <a class="in--ltr" href="tel:${esc(c.phone2)}">${esc(c.phone2)}</a>` : ''} · معانا من ${new Date(c.createdAt || Date.now()).toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' })}</p>
+        <p><a class="in--ltr" href="tel:${esc(showPhone(c.phone))}">${esc(showPhone(c.phone))}</a>${c.phone2 ? ` · <a class="in--ltr" href="tel:${esc(latin(c.phone2).replace(/[^\d+]/g, ''))}">${esc(c.phone2)}</a>` : ''} · معانا من ${new Date(c.createdAt || Date.now()).toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' })}</p>
         <div class="chips">${c.tags.map((t) => `<span class="pill ${t === 'VIP' ? 't-gold' : 't-mute'}">${esc(t)}</span>`).join('')}${c.noOffers ? '<span class="pill t-mute">مش عايزة عروض</span>' : ''}</div>
       </div>
       <div class="chead__acts">
-        <a class="btn btn--ghost btn--icon" href="tel:+${esc(c.phone)}" aria-label="اتصلي">${icon('phone')}</a>
+        <a class="btn btn--ghost btn--icon" href="tel:${esc(showPhone(c.phone))}" aria-label="اتصلي">${icon('phone')}</a>
         <a class="btn btn--wa btn--icon" href="${waLink(c.phone, '')}" target="_blank" rel="noopener" aria-label="واتساب">${icon('wa')}</a>
         ${can('booking.create') ? `<a class="btn btn--gold" href="#/booking/new?customer=${c.id}">${icon('plus')}حجز جديد ليها</a>` : ''}
       </div>
@@ -120,24 +121,30 @@ export async function render(el, params, { navigate }) {
   await load(); paint();
 
   // ---------- حفظ البيانات أول بأول ----------
-  let timer;
+  let timer, why = '';
+  const flush = async () => {
+    clearTimeout(timer); const ch = pend, w = why; if (!Object.keys(ch).length) return;
+    pend = {};
+    try { const r = await patchCustomer(c.id, ch, w); if (r) title = r.name || title; saved(r ? `${icon('check')}اتحفظ` : 'العميلة دي اتمسحت من جهاز تاني'); }
+    catch (err) { pend = { ...ch, ...pend }; saved(`<span class="bad">${esc(err.message)}</span>`); }
+  };
   const saved = (t) => { const p = $('#c-saved', el); if (p) p.innerHTML = t; };
-  const save = (what) => { clearTimeout(timer); saved('<span class="dirty-dot"></span>بحفظ…'); timer = setTimeout(async () => { await saveCustomer(c, what); title = c.name; saved(`${icon('check')}اتحفظ`); }, 600); };
+  const save = (ch, what) => { Object.assign(c, ch); Object.assign(pend, ch); why = what; clearTimeout(timer); saved('<span class="dirty-dot"></span>بحفظ…'); timer = setTimeout(flush, 600); };
+  let phN = 0;
   el.addEventListener('input', async (e) => {
     const f = e.target.dataset.f; if (!f) return;
     const v = e.target.value.trim();
     if (f === 'phone') {
-      const p = normalizePhone(v), hint = $('#c-ph', el);
+      const p = normalizePhone(v), hint = $('#c-ph', el), my = ++phN; delete pend.phone;
       if (!validPhone(p)) { hint.textContent = 'الرقم ناقص أو غلط'; hint.className = 'hint bad'; return; }
-      const other = await phoneTaken(p, c.id);
+      const other = await phoneTaken(p, c.id); if (my !== phN) return;
       if (other) { hint.innerHTML = `متسجل باسم <a href="#/customer/${other.id}">${esc(other.name)}</a>`; hint.className = 'hint bad'; return; }
-      hint.textContent = 'تمام ✓'; hint.className = 'hint'; c.phone = p;
-    } else c[f] = v;
-    save('تعديل بيانات');
+      hint.textContent = 'تمام ✓'; hint.className = 'hint'; save({ phone: p }, 'تعديل بيانات');
+    } else save({ [f]: v }, 'تعديل بيانات');
   });
   el.addEventListener('change', async (e) => {
-    if (e.target.id === 'c-no') { c.noOffers = e.target.checked; save(c.noOffers ? 'وقف العروض' : 'رجوع العروض'); }
-    if (e.target.id === 'c-na') { c.noAuto = e.target.checked; save(c.noAuto ? 'وقف الرسايل التلقائية' : 'رجوع الرسايل التلقائية'); }
+    if (e.target.id === 'c-no') { save({ noOffers: e.target.checked }, e.target.checked ? 'وقف العروض' : 'رجوع العروض'); }
+    if (e.target.id === 'c-na') { save({ noAuto: e.target.checked }, e.target.checked ? 'وقف الرسايل التلقائية' : 'رجوع الرسايل التلقائية'); }
     const side = e.target.dataset.up;
     if (side && e.target.files[0]) {
       try { await saveIdCard(c, side, e.target.files[0]); shown.add(side); toast(enabled() ? 'صورة البطاقة اتحفظت متشفرة' : 'صورة البطاقة اتحفظت على الجهاز'); }
@@ -146,11 +153,11 @@ export async function render(el, params, { navigate }) {
   });
   el.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-tag]');
-    if (t) { const g = t.dataset.tag; c.tags = c.tags.includes(g) ? c.tags.filter((y) => y !== g) : [...c.tags, g]; t.classList.toggle('is-on'); save('تاجات'); return; }
+    if (t) { const g = t.dataset.tag; save({ tags: c.tags.includes(g) ? c.tags.filter((y) => y !== g) : [...c.tags, g] }, 'تاجات'); t.classList.toggle('is-on'); return; }
     if (e.target.closest('#tag-new')) {
       const v = await modal(`<h3 class="modal__t">تاج جديد</h3><input class="in" id="tn" placeholder="مثلاً: بتحب الدانتيل"><div class="modal__acts"><button class="btn btn--gold" data-ok>ضيفي</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
         (box, done) => { $('#tn', box).focus(); $('[data-ok]', box).onclick = () => done($('#tn', box).value.trim()); $('[data-no]', box).onclick = () => done(null); $('#tn', box).onkeydown = (k) => k.key === 'Enter' && done($('#tn', box).value.trim()); });
-      if (v && !c.tags.includes(v)) { c.tags.push(v); await saveCustomer(c, 'تاجات'); still(paint); }
+      if (v && !c.tags.includes(v)) { save({ tags: [...c.tags, v] }, 'تاجات'); await flush(); still(paint); }
       return;
     }
     const sh = e.target.closest('[data-show]');
@@ -175,7 +182,15 @@ export async function render(el, params, { navigate }) {
   let rt;
   const off = onChange((name) => {
     if (!['idcards', 'bookings', 'payments'].includes(name)) return;
-    clearTimeout(rt); rt = setTimeout(async () => { await load(); still(paint); }, 200);
+    clearTimeout(rt); rt = setTimeout(redraw, 200);
   });
-  return () => { off(); clearTimeout(rt); freeUrls(); };
+  // وهي بتكتب مابنرسمش الشاشة من تحت إيدها: بنستنى لما تخلص
+  async function redraw() {
+    if (!el.isConnected) return;
+    if (el.contains(document.activeElement) && document.activeElement.matches('[data-f]')) { rt = setTimeout(redraw, 1000); return; }
+    await load(); still(paint);
+  }
+  const hide = () => { if (document.hidden) flush(); };
+  document.addEventListener('visibilitychange', hide);
+  return () => { off(); clearTimeout(rt); flush(); document.removeEventListener('visibilitychange', hide); freeUrls(); };
 }

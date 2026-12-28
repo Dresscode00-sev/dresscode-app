@@ -1,6 +1,8 @@
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger } from '../ui.js';
-import { STATUSES, settings, saveSettings, nextCode, saveDress, dresses, sortSizes } from '../store.js';
+import { STATUSES, settings, saveSettings, nextCode, saveDress, patchDress, dresses, sortSizes, num, latin } from '../store.js';
 import { db, uid } from '../db.js';
+import { sameVal } from '../merge.js';
+import { setLeave } from '../leave.js';
 import { processPhoto, photosOf, thumb, checkQuality, GUIDE, kb } from '../images.js';
 import { openOriginal } from '../viewer.js';
 import { can } from '../auth.js';
@@ -38,7 +40,7 @@ export async function render(el, params, { navigate }) {
   const draft = structuredClone(d);
   let photos = isNew ? [] : await photosOf(d);
   const addedNow = new Set();
-  let dirty = false, saved = false, focusMode = null;
+  let dirty = false, saved = false, focusMode = null, working = 0; // working: صور لسه بتتجهز
 
   el.innerHTML = `
   <a class="crumb" href="#/dresses">${icon('back')}الفساتين</a>
@@ -74,7 +76,7 @@ export async function render(el, params, { navigate }) {
         <h2 class="sec">${icon('dress')}بيانات الفستان</h2>
         <div class="fgrid">
           <div class="f"><label for="code">الكود <span class="hint">بيتعمل لوحده</span></label><input class="in in--ltr" id="code" value="${esc(draft.code)}" autocomplete="off"><span class="hint bad" id="code-err" hidden></span></div>
-          <div class="f"><label for="type">النوع</label><select class="in" id="type">${s.types.map((t) => `<option${t.name === draft.type ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__new">+ نوع جديد…</option></select></div>
+          <div class="f"><label for="type">النوع</label><select class="in" id="type">${s.types.map((t) => `<option${t.name === draft.type ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}${can('settings') ? '<option value="__new">+ نوع جديد…</option>' : ''}</select></div>
           <div class="f"><label for="name">الاسم <span class="hint">اختياري، بيظهر في الموقع</span></label><input class="in" id="name" value="${esc(draft.name)}" placeholder="مثلاً: زفاف دانتيل ملكي"></div>
           <div class="f"><label for="color">اللون</label><input class="in" id="color" value="${esc(draft.color)}" placeholder="أوف وايت، دهبي…" list="colors"><datalist id="colors">${['أبيض', 'أوف وايت', 'شامبين', 'دهبي', 'فضي', 'بينك', 'روز', 'موف', 'نبيتي', 'أحمر', 'أسود', 'كحلي', 'سماوي', 'أخضر'].map((c) => `<option>${c}</option>`).join('')}</datalist></div>
           <div class="f f--full"><span class="lbl">المقاسات <span class="hint">اختاري كل المقاسات اللي الفستان يلبسها</span></span><div class="sopts" id="sizes"></div></div>
@@ -166,7 +168,7 @@ export async function render(el, params, { navigate }) {
   function sizes() {
     const all = sortSizes(new Set([...s.sizes, ...draft.sizes]));
     $('#sizes', el).innerHTML = all.map((z) => `<label class="sopt"><input type="checkbox" value="${esc(z)}"${draft.sizes.includes(z) ? ' checked' : ''}><span>${esc(z)}</span></label>`).join('') +
-      '<button type="button" class="chip" id="add-size">+ مقاس جديد</button>';
+      (can('settings') ? '<button type="button" class="chip" id="add-size">+ مقاس جديد</button>' : '');
   }
   sizes();
   if (!canEdit) {
@@ -182,7 +184,9 @@ export async function render(el, params, { navigate }) {
     if (!e.target.closest('#add-size')) return;
     const v = await ask('مقاس جديد', 'اكتبي المقاس زي ما بتقوليه في المحل (مثلاً XXL أو 3XL أو فري سايز)');
     if (!v) return;
-    if (!s.sizes.includes(v)) { s.sizes = sortSizes([...s.sizes, v]); await saveSettings(s); }
+    const now = await settings();
+    if (!now.sizes.includes(v)) { now.sizes = sortSizes([...now.sizes, v]); await saveSettings(now); }
+    s.sizes = now.sizes;
     if (!draft.sizes.includes(v)) draft.sizes = sortSizes([...draft.sizes, v]);
     sizes(); setDirty();
     toast(`اتضاف مقاس ${v}، وهيظهر في فلاتر الموقع`);
@@ -193,11 +197,11 @@ export async function render(el, params, { navigate }) {
   typeSel.addEventListener('change', async () => {
     if (typeSel.value === '__new') {
       const v = await ask('نوع جديد', 'مثلاً: أطفال، محجبات، حنة');
+      const now = v ? await settings() : s; s.types = now.types;
       if (v && !s.types.some((t) => t.name === v)) {
         const used = new Set(s.types.map((t) => t.prefix));
         const prefix = [...'KHAMNPRTVXYZ'].find((c) => !used.has(c)) || 'X';
-        s.types.push({ name: v, prefix }); await saveSettings(s);
-        typeSel.insertAdjacentHTML('beforeend', '');
+        now.types.push({ name: v, prefix }); await saveSettings(now);
         typeSel.querySelector('option[value="__new"]').insertAdjacentHTML('beforebegin', `<option>${esc(v)}</option>`);
         toast(`اتضاف نوع ${v} بكود ${prefix}، وهيظهر في فلاتر الموقع`);
       }
@@ -212,9 +216,8 @@ export async function render(el, params, { navigate }) {
   const nextCodeFor = (t) => nextCode(t);
 
   // ---------- باقي الحقول ----------
-  const num = (v) => { const n = String(v).replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^\d.]/g, ''); return n === '' ? null : Number(n); };
   const bind = (id, key, fn = (v) => v) => $('#' + id, el).addEventListener('input', (e) => { draft[key] = fn(e.target.value); setDirty(); });
-  bind('code', 'code', (v) => v.trim().toUpperCase()); bind('name', 'name'); bind('color', 'color'); bind('desc', 'description');
+  bind('code', 'code', (v) => latin(v).trim().toUpperCase()); bind('name', 'name'); bind('color', 'color'); bind('desc', 'description');
   bind('rent', 'rentPrice', num); bind('deposit', 'deposit', num); bind('sale', 'salePrice', num); bind('cost', 'cost', num);
   $('#status', el).addEventListener('change', (e) => { draft.status = e.target.value; draft.autoStatus = false; setDirty(); });
 
@@ -276,12 +279,14 @@ export async function render(el, params, { navigate }) {
   async function addFiles(files) {
     const list = [...files].filter((f) => f.type.startsWith('image/'));
     if (!list.length) return;
+    working += list.length;
     for (const f of list) {
       const tmp = document.createElement('div'); tmp.className = 'ph';
       tmp.innerHTML = '<div class="ph__busy">بجهّز الصورة…</div>';
       $('#phs', el).appendChild(tmp);
       try {
         const p = await processPhoto(f, d.id, photos.length, (step) => { tmp.firstChild.textContent = step + '…'; });
+        if (!el.isConnected) { working--; continue; } // خرجت والصورة بتتجهز
         await db.put('photos', p);
         addedNow.add(p.id);
         photos.push(p);
@@ -293,6 +298,7 @@ export async function render(el, params, { navigate }) {
         toast('مقدرتش أفتح الصورة دي. جربي صورة تانية.', 'bad');
         console.error(err);
       }
+      working--;
     }
   }
   $('#cam', el).addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
@@ -338,17 +344,29 @@ export async function render(el, params, { navigate }) {
   $('#phs', el).addEventListener('dragend', () => { dragId = null; $$('.ph', el).forEach((x) => x.classList.remove('is-drag', 'is-target')); });
 
   // ---------- حفظ ومسح ----------
-  $('#save', el).addEventListener('click', async () => {
+  let saving = false;
+  $('#save', el)?.addEventListener('click', async () => {
+    if (saving) return;
+    if (working) { toast('الصور لسه بتتجهز. ثواني واحفظي', 'info'); return; }
     const err = $('#code-err', el);
     const clash = (await dresses()).find((x) => x.code === draft.code && x.id !== d.id);
     if (!draft.code) { err.hidden = false; err.textContent = 'لازم يبقى للفستان كود'; $('#code', el).classList.add('is-bad'); $('#code', el).focus(); return; }
     if (clash) { err.hidden = false; err.textContent = `الكود ده موجود قبل كده على فستان تاني`; $('#code', el).classList.add('is-bad'); $('#code', el).focus(); return; }
     err.hidden = true; $('#code', el).classList.remove('is-bad');
-    for (const p of removed) await db.del('photos', p.id);
-    for (const p of photos) if (p.order !== photos.indexOf(p)) { p.order = photos.indexOf(p); await db.put('photos', p); }
-    delete draft.sample;
-    await saveDress(draft);
-    saved = true; dirty = false;
+    saving = true;
+    try {
+      if (isNew) await saveDress(draft);
+      else {
+        // اللي اتغير في الصفحة دي بس
+        const ch = {};
+        for (const k of Object.keys(draft)) if (!sameVal(draft[k], d[k])) ch[k] = draft[k];
+        if (d.sample) ch.sample = undefined;
+        if (!(await patchDress(d.id, ch))) { dirty = false; toast('الفستان ده اتمسح من جهاز تاني', 'bad', 5000); navigate('dresses'); return; }
+      }
+      saved = true; dirty = false;
+      for (const p of removed) await db.del('photos', p.id);
+      for (const [i, p] of photos.entries()) if (p.order !== i) await db.edit('photos', p.id, (x) => (x ? { ...x, order: i } : undefined));
+    } catch (x) { console.error(x); toast(/[؀-ۿ]/.test(x.message) ? x.message : 'حصلت مشكلة في الحفظ، جربي تاني', 'bad', 4500); return; } finally { saving = false; }
     toast(isNew ? `اتحفظ فستان ${draft.code}` : 'اتحفظت التعديلات');
     navigate(isNew ? `dress/${draft.id}` : 'dresses');
   });
@@ -358,10 +376,11 @@ export async function render(el, params, { navigate }) {
 
   const warn = (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
   addEventListener('beforeunload', warn);
+  setLeave(() => (working ? { title: 'الصور لسه بتتجهز', text: 'لو خرجتي دلوقتي الصور مش هتتحفظ.' } : dirty ? { title: isNew ? 'الفستان لسه متحفظش' : 'التعديل لسه متحفظش', text: 'لو خرجتي دلوقتي اللي عملتيه هيضيع.' } : null));
   return async () => {
-    removeEventListener('beforeunload', warn); offW();
-    // صور اتضافت لفستان جديد واتقفل من غير حفظ: متفضلش متعلقة
-    if (!saved && isNew) for (const id of addedNow) await db.del('photos', id);
+    setLeave(null); removeEventListener('beforeunload', warn); offW(); offT();
+    // صور اتضافت والصفحة اتقفلت من غير حفظ: متفضلش متعلقة
+    if (!saved) for (const id of addedNow) await db.del('photos', id);
   };
 }
 

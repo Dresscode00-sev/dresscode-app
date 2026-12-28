@@ -2,12 +2,13 @@
 import { $, $$, esc, icon, modal, reduced, toast } from './ui.js';
 import { people, login, setPassword, ownerId, forgetMe, recover, recoverWithAccount, acctRecovery, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
 import { onCloud, changeCloudPassword } from './cloud.js';
+import { latin } from './store.js';
 import { dressArt, brandRow, cloudWindow, pill } from './shell.js';
 
 export const hue = (id) => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 export const initials = (name) => (String(name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟');
 export const avatar = (u, cls = '') => `<span class="ava ${cls}" style="--h:${hue(u.id)}">${esc(initials(u.name))}</span>`;
-const toLatin = (s) => String(s).replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
+const toLatin = latin;
 
 // لوحة أرقام بنقط: بتستخدم في شاشة القفل وفي النوافذ
 function pinPad(root, { onFull }) {
@@ -113,8 +114,9 @@ export function showLock({ owner = null } = {}) {
   document.addEventListener('keydown', onKey);
   if (users.length === 1) pick(users[0]);
 
-  let resolve;
+  let resolve, gone = false;
   const close = () => {
+    if (gone) return; gone = true; // القفل ده خلص: لو قفل تاني ظهر بعده ماينفعش يتفتح بيه
     clearInterval(timer); offCloud();
     document.removeEventListener('keydown', onKey);
     app.inert = false; app.classList.remove('is-locked');

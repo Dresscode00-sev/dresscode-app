@@ -4,6 +4,7 @@ import { db, onChange } from '../db.js';
 import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut, summary } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, rel } from '../dates.js';
+import { countLog, drawerCounts } from '../money.js';
 import { can, canAny, enabled, user, isOwner } from '../auth.js';
 import { nextInst } from '../payplan.js';
 import { openWaits, canWait } from '../waits.js';
@@ -36,6 +37,7 @@ export async function render(el) {
     // الموظفة من غير صلاحية الفلوس بتشوف اللي عملته هي بس
     const me = user();
     const log = (await db.all('log')).filter((l) => !enabled() || can('money.view') || l.byId === me?.id).sort((a, b) => b.at - a.at).slice(0, 6);
+    const counts = can('money.view') ? await drawerCounts() : [];
     // مواعيد النهارده وبكرة
     const t = today(), t1 = addDays(t, 1);
     const books = (await allBookings()).filter(isActive);
@@ -141,7 +143,7 @@ export async function render(el) {
 
       <section class="card st">
         <h2 class="sec">${enabled() && !can('money.view') ? 'آخر حاجات عملتيها' : 'آخر حاجات حصلت'}</h2>
-        <div class="log">${log.length ? log.map((l) => `<div><span>${enabled() && l.by ? `<b>${esc(l.by)}</b> · ` : ''}${esc(l.text)}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
+        <div class="log">${log.length ? log.map((l) => `<div><span>${enabled() && l.by ? `<b>${esc(l.by)}</b> · ` : ''}${esc(countLog(l, counts, can('money.view')))}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
       </section>
     </div>`;
     const enter = () => {

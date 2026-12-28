@@ -1,15 +1,14 @@
 // العملاء: أرقام كل عميلة (حجوزات، فلوس، مديونية)، التصنيفات للعروض، وصور البطاقة.
 // صور البطاقة بتتحفظ في مكان لوحدها (idcards) ومبتدخلش في النشر أبداً.
 import { db, uid } from './db.js';
-import { log, normalizePhone, validPhone } from './store.js';
+import { log, normalizePhone, validPhone, showPhone } from './store.js';
+export { showPhone };
 import { summary, isActive } from './bookings.js';
 import { today, addDays, iso } from './dates.js';
 import { must, sealImage, openImage } from './auth.js';
 
 export const TAG_SUGGEST = ['VIP', 'عروسة', 'بتحب العروض', 'جارة المحل', 'جات من تيك توك', 'جات من فيسبوك', 'متعبة'];
 
-// عرض الرقم زي ما بيتكتب في مصر: 01xxxxxxxxx
-export const showPhone = (p) => (p ? (p.startsWith('20') ? '0' + p.slice(2) : p) : '');
 export const initials = (name) => (String(name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('') || '؟');
 
 // كل حاجة محتاجينها عن العملاء مرة واحدة: الحجوزات والفلوس متجمعة لكل عميلة
@@ -22,13 +21,14 @@ export async function customerStats() {
   for (const b of bs) {
     const s = stats.get(b.customerId); if (!s) continue;
     s.bookings.push(b);
-    if (b.status === 'cancelled') continue;
     const m = summary(b, paysBy.get(b.id) || []);
+    s.insHeld += Math.max(0, m.insHeld); // حتى لو الحجز اتلغى والتأمين لسه مارجعلهاش
+    if (b.status === 'cancelled') continue;
     // اللي دفعته فعلاً للمحل: إيجار أو بيع، وتعويضات التلف (من التأمين أو فوقه)
     s.spent += m.paid + m.deducted + m.damagePaid;
     s.debt += m.debt;
-    if (isActive(b)) { s.active++; s.due += m.due; }
-    s.insHeld += Math.max(0, m.insHeld);
+    s.due += m.due;
+    if (isActive(b)) s.active++;
     const d = b.event || b.pickup;
     if (d > s.last) s.last = d;
     const t = dress.get(b.dressId)?.type; if (t) s.types.add(t);
@@ -60,6 +60,13 @@ export async function saveCustomer(c, what = 'تعديل بيانات') {
   if (!c.createdAt) c.createdAt = c.updatedAt;
   await db.put('customers', c);
   await log('customer', c.id, `${what}: ${c.name || showPhone(c.phone)}`);
+  return c;
+}
+
+// تعديل خانات بس على آخر نسخة: جهاز تاني عدّل خانة تانية في نفس الوقت، تعديله بيفضل
+export async function patchCustomer(id, ch, what = 'تعديل بيانات') {
+  const c = (await db.edit('customers', id, (r) => (r ? { ...r, ...ch, updatedAt: Date.now() } : undefined))) ? await db.get('customers', id) : null;
+  if (c) await log('customer', id, `${what}: ${c.name || showPhone(c.phone)}`);
   return c;
 }
 
@@ -106,8 +113,10 @@ export async function saveIdCard(customer, side, file) {
   const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close?.();
   const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 });
-  for (const old of (await db.byIndex('idcards', 'customerId', customer.id)).filter((o) => o.side === side)) await db.del('idcards', old.id);
-  await db.put('idcards', { id: uid(), customerId: customer.id, side, at: Date.now(), ...(await sealImage(blob)) });
+  // نفس السجل بيتبدّل، فجهازين غيّروا الصورة مايطلعوش صورتين لنفس الوش
+  const olds = (await db.byIndex('idcards', 'customerId', customer.id)).filter((o) => o.side === side);
+  for (const old of olds.slice(1)) await db.del('idcards', old.id);
+  await db.put('idcards', { id: olds[0]?.id || `${customer.id}-${side}`, customerId: customer.id, side, at: Date.now(), ...(await sealImage(blob)) });
   await log('idcard', customer.id, `صورة بطاقة (${side === 'front' ? 'وش' : 'ضهر'}): ${customer.name}`);
 }
 export const idCards = (customerId) => db.byIndex('idcards', 'customerId', customerId);

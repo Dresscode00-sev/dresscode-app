@@ -8,10 +8,11 @@
 //   damage       تعويض تلف دفعته العميلة فوق التأمين
 //   refund       فلوس رجّعناها عند إلغاء الحجز
 import { db, uid } from './db.js';
-import { log, normalizePhone, settings, site, money } from './store.js';
+import { log, normalizePhone, settings, site, money, norm } from './store.js';
 import { user, must, can } from './auth.js';
 import { nextBookingNo } from './cloud.js';
-import { today, addDays, overlaps, diffDays, fmt, rel } from './dates.js';
+import { today, addDays, overlaps, diffDays, fmt, rel, iso } from './dates.js';
+import { sameVal } from './merge.js';
 import { timeLabel } from './tasks.js';
 import { nextInst, dueBy } from './payplan.js';
 import { onDress } from './report.js';
@@ -32,6 +33,8 @@ export const isLate = (b) => b.status === 'out' && b.kind !== 'sale' && b.ret < 
 // آخر يوم الفستان مقفول فيه. لو متأخر، بيفضل مقفول لحد ما يرجع + أيام التنظيف
 export const effectiveReturn = (b) => (isLate(b) ? today() : b.ret);
 export const blockEnd = (b) => (b.kind === 'sale' ? '9999-12-31' : addDays(effectiveReturn(b), Number(b.cleanDays) || 0));
+// أول يوم الفستان مقفول فيه. لو اتسلّم بدري، بيتقفل من يوم التسليم
+export const blockStart = (b) => { const d = b.status === 'out' && b.outAt ? iso(new Date(b.outAt)) : ''; return d && d < b.pickup ? d : b.pickup; };
 export const pickupMissed = (b) => b.status === 'reserved' && b.pickup < today();
 
 export async function allBookings() {
@@ -42,7 +45,7 @@ export const paymentsOf = async (id) => (await db.byIndex('payments', 'bookingId
 // الفستان مش متاح لو في حجز تاني شغال بيتقاطع معاه (ومعاه أيام التنظيف)
 export async function conflicts(dressId, pickup, end, exceptId) {
   const list = await db.byIndex('bookings', 'dressId', dressId);
-  return list.filter((b) => b.id !== exceptId && isActive(b) && overlaps(pickup, end, b.pickup, blockEnd(b)));
+  return list.filter((b) => b.id !== exceptId && isActive(b) && overlaps(pickup, end, blockStart(b), blockEnd(b)));
 }
 
 // حجزين شغالين على نفس الفستان في نفس الأيام (بيحصل لو جهازين حجزوا وهما من غير نت)
@@ -51,7 +54,7 @@ export async function doubleBookings() {
   const out = [];
   for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
     const a = act[i], b = act[j];
-    if (a.dressId && a.dressId === b.dressId && overlaps(a.pickup, blockEnd(a), b.pickup, blockEnd(b))) out.push([a, b]);
+    if (a.dressId && a.dressId === b.dressId && overlaps(blockStart(a), blockEnd(a), blockStart(b), blockEnd(b))) out.push([a, b]);
   }
   return out;
 }
@@ -68,13 +71,14 @@ export async function dressEarnings() {
     if (!b.dressId) continue;
     const r = out.get(b.dressId) || blank();
     r.income += byBook.get(b.id) || 0;
-    if (b.status !== 'cancelled') { r.rentals += 1; if (!r.last || b.pickup > r.last) r.last = b.pickup; }
+    // مرة إيجار = الفستان خرج فعلاً. الحجز اللي لسه ماتسلّمش مش محسوب
+    if (b.status !== 'cancelled' && b.status !== 'reserved') { r.rentals += 1; if (!r.last || b.pickup > r.last) r.last = b.pickup; }
     out.set(b.dressId, r);
   }
   return out;
 }
 
-// الفلوس اللي لسه ليها عند العملاء (باقي الحجوزات الشغالة + تعويضات التلف اللي ماتدفعتش)
+// الفلوس اللي لسه ليها عند العملاء (باقي أي حجز متلغاش، حتى لو الفستان رجع + تعويضات التلف اللي ماتدفعتش)
 export async function moneyOut() {
   const books = await db.all('bookings'), pays = await db.all('payments');
   const by = new Map();
@@ -83,8 +87,9 @@ export async function moneyOut() {
   for (const b of books) {
     if (b.status === 'cancelled') continue;
     const s = summary(b, by.get(b.id) || []);
-    if (isActive(b) && s.due) { due += s.due; n++; }
-    if (s.debt) { debt += s.debt; n++; }
+    if (s.due) due += s.due;
+    if (s.debt) debt += s.debt;
+    if (s.due || s.debt) n++;
   }
   return { due, debt, n };
 }
@@ -98,7 +103,7 @@ export function summary(b, pays) {
   const insIn = sum('ins_in'), insOut = sum('ins_out'), deducted = sum('deduct');
   const damage = Number(b.inspection?.deduction) || 0;
   return {
-    total, paid, due: Math.max(0, total - paid), insReq, insIn,
+    total, paid, due: Math.max(0, total - paid), over: b.status === 'cancelled' ? 0 : Math.max(0, paid - total), insReq, insIn,
     insMissing: Math.max(0, insReq - insIn), insHeld: insIn - insOut - deducted, insOut,
     deducted, damage, damagePaid: sum('damage'), debt: Math.max(0, damage - deducted - sum('damage')), refunded: sum('refund'),
   };
@@ -134,9 +139,9 @@ export async function findOrCreateCustomer({ name, phone, rename = false }) {
   return c;
 }
 // من أول حرف في الاسم، أو أول 3 أرقام من الموبايل. اللي اسمها بيبدأ باللي اتكتب الأول، وبعدها اللي في نص اسمها، والأحدث قبل الأقدم
-export const normName = (v) => String(v || '').toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/[ً-ْـ]/g, '').replace(/\s+/g, ' ').trim();
+export const normName = norm;
 export function rankCustomers(all, q) {
-  const x = normName(q), num = /^[+\d٠-٩\s()-]+$/.test(q), digits = num ? normalizePhone(q).replace(/^(20|0)/, '') : '';
+  const x = normName(q), num = /^[+\d٠-٩۰-۹\s()-]+$/.test(q), digits = num ? normalizePhone(q).replace(/^(20|0)/, '') : '';
   const score = (c) => {
     if (num) return digits.length >= 2 && c.phone?.replace(/^20/, '').includes(digits) ? (c.phone.replace(/^20/, '').startsWith(digits) ? 0 : 1) : 9;
     const n = normName(c.name); return !x ? 9 : n.startsWith(x) ? 0 : n.includes(' ' + x) ? 1 : x.length > 1 && n.includes(x) ? 2 : 9;
@@ -148,9 +153,32 @@ export async function searchCustomers(q) {
   return rankCustomers(await db.all('customers'), q).slice(0, 6);
 }
 
-export async function saveBooking(b, { isNew } = {}) {
+const TO = { reserved: 'رجع محجوز', out: 'اتسلّم', returned: 'رجع من العميلة', sold: 'اتباع واتسلّم', cancelled: 'اتلغى' };
+// تعديل على آخر نسخة من الحجز، مش اللي الشاشة فتحتها من بدري. want: الحالات اللي الخطوة دي تنفع فيها
+async function step(id, want, make) {
+  let out;
+  await db.edit('bookings', id, (cur) => {
+    if (!cur) throw new Error('الحجز ده اتمسح من جهاز تاني');
+    if (want && !want.includes(cur.status)) throw new Error(`الحجز ${TO[cur.status] || 'اتغير'} خلاص (من هنا أو من جهاز تاني)`);
+    out = { ...cur, ...make(cur), updatedAt: Date.now() };
+    out.blockTo = blockEnd(out);
+    return out;
+  });
+  await db.setMeta('siteDirty', true); // الأيام المحجوزة بتظهر على الموقع
+  return out;
+}
+
+// base: الحجز زي ما كان لما الفورم اتفتح. اللي اتغير بعدها في الفورم هو بس اللي بيتكتب، فتعديل جهاز تاني مايضيعش
+export async function saveBooking(b, { isNew, base = null } = {}) {
+  if (!isNew && base) {
+    const ch = Object.fromEntries(Object.keys(b).filter((k) => !sameVal(b[k] ?? null, base[k] ?? null)).map((k) => [k, b[k]]));
+    const out = await step(b.id, [base.status], () => ch);
+    await log('booking', b.id, `تعديل حجز ${out.no} · ${out.dressCode}`);
+    await syncDress(out.dressId);
+    return out;
+  }
   b.updatedAt = Date.now();
-  if (!b.createdAt) b.createdAt = b.updatedAt;
+  if (isNew && !b.createdAt) b.createdAt = b.updatedAt;
   if (!b.no) {
     // من السحابة لو متوصلة (عشان جهازين ميدوش نفس الرقم)، ومن غير نت من الجهاز
     const last = await db.meta('bookingSeq', 1000), local = last + 1;
@@ -174,29 +202,31 @@ export async function syncDress(dressId) {
   let st = d.status;
   if (st === 'available' && soon) st = 'booked';
   else if (st === 'booked' && d.autoStatus && !soon) st = 'available';
-  if (st !== d.status) { d.status = st; d.autoStatus = true; d.updatedAt = Date.now(); await db.put('dresses', d); }
+  if (st !== d.status) await db.edit('dresses', dressId, (cur) => (cur && cur.status === d.status ? { ...cur, status: st, autoStatus: true, updatedAt: Date.now() } : undefined));
 }
 export async function syncAll() {
   for (const d of await db.all('dresses')) await syncDress(d.id);
 }
 async function setDressStatus(dressId, status) {
-  const d = await db.get('dresses', dressId); if (!d) return;
-  d.status = status; d.autoStatus = true; d.updatedAt = Date.now();
-  if (status === 'sold') d.visible = false;
-  await db.put('dresses', d);
+  await db.edit('dresses', dressId, (d) => (d ? { ...d, status, autoStatus: true, updatedAt: Date.now(), ...(status === 'sold' ? { visible: false } : {}) } : undefined));
   await db.setMeta('siteDirty', true);
 }
 
 // التسليم: العميلة بتاخد الفستان
 export async function deliver(b, { rent = 0, insurance = 0, method }) {
   must('booking.handover');
+  const cur = await db.get('bookings', b.id);
+  // الفستان لسه في إيد عميلة تانية: لازم يتسجل إنه رجع الأول
+  const held = cur && (await db.byIndex('bookings', 'dressId', cur.dressId)).find((x) => x.id !== b.id && x.status === 'out');
+  if (held) throw new Error(`الفستان متسجل إنه لسه مع عميلة حجز ${held.no}. سجّلي رجوعه الأول`);
+  if (cur && rent > summary(cur, await paymentsOf(b.id)).due) throw new Error('المبلغ أكبر من الباقي على الحجز');
+  // الحالة الأول: دوسة تانية أو جهاز تاني بيقفوا هنا قبل ما أي فلوس تتسجل مرتين
+  b = await step(b.id, ['reserved'], (x) => ({ status: x.kind === 'sale' ? 'sold' : 'out', outAt: Date.now() }));
   await addPayment(b, b.kind === 'sale' ? 'sale' : 'rent', rent, method);
   if (b.kind !== 'sale') await addPayment(b, 'ins_in', insurance, method);
-  b.status = b.kind === 'sale' ? 'sold' : 'out';
-  b.outAt = Date.now();
-  await saveBooking(b);
   await setDressStatus(b.dressId, b.kind === 'sale' ? 'sold' : 'out');
   await log('booking', b.id, `${b.kind === 'sale' ? 'اتسلّم (بيع)' : 'اتسلّم'} ${b.dressCode} · حجز ${b.no}`);
+  return b;
 }
 
 // الاستلام: الفستان رجع. الفحص بيحدد الخصم، والخصم بيتاخد من التأمين الأول، والباقي بيبقى مديونية
@@ -206,36 +236,40 @@ export async function receive(b, { result, deduction = 0, note = '', dressStatus
   const s0 = summary(b, pays);
   // الخصم = تمن التصليح + غرامة التأخير (لو في)
   deduction = Number(deduction) || 0;
-  const lateDays = b.ret < today() ? diffDays(b.ret, today()) : 0;
-  b.inspection = { result, deduction, note, lateDays, at: Date.now() };
-  b.status = 'returned';
-  b.returnedAt = Date.now();
-  if (acc) b.acc = (b.acc || []).map((x) => ({ ...x, back: Math.max(0, Math.min(x.qty, acc[x.id] ?? x.qty)) }));
+  b = await step(b.id, ['out'], (x) => ({
+    status: 'returned', returnedAt: Date.now(),
+    inspection: { result, deduction, note, lateDays: x.ret < today() ? diffDays(x.ret, today()) : 0, at: Date.now() },
+    ...(acc && x.acc?.length ? { acc: x.acc.map((a) => ({ ...a, back: Math.max(0, Math.min(a.qty, acc[a.id] ?? a.qty)) })) } : {}),
+  }));
   const fromIns = Math.min(deduction, Math.max(0, s0.insHeld));
   if (fromIns) await addPayment(b, 'deduct', fromIns, 'من التأمين', note);
   if (refund) await addPayment(b, 'ins_out', s0.insHeld - fromIns, method);
-  await saveBooking(b);
   const st = dressStatus || (result === 'ready' ? 'available' : result === 'damaged' ? 'damaged' : 'cleaning');
   await setDressStatus(b.dressId, st);
   // رايح تصليح: بيبقى مهمة في البروفات والتعديلات، ولما تخلص الفستان يرجع متاح
   if (st === 'alteration') await db.put('tasks', { id: 'fix-' + b.id, kind: 'alt', bookingId: null, dressId: b.dressId, code: b.dressCode, text: note || 'تصليح بعد الرجوع', date: '', who: '', whoName: '', done: null, createdAt: Date.now(), updatedAt: Date.now(), by: user()?.name || 'الأدمن' });
   await syncDress(b.dressId);
   await log('booking', b.id, `رجع ${b.dressCode}${deduction ? ` · خصم ${money(deduction)}` : ''} · حجز ${b.no}`);
+  return b;
 }
 
 // مواعيد تقسيط الباقي (null = شيلي التقسيط). مش بيلمس أي حاجة تانية في الحجز
 export async function savePlan(id, plan) {
   if (!can('booking.pay') && !can('booking.edit')) throw new Error('مش مسموح: محتاجة صلاحية من صاحبة المحل');
-  const b = await db.get('bookings', id);
-  await db.put('bookings', { ...b, plan: plan || [], planAt: Date.now(), updatedAt: Date.now() });
+  let b;
+  await db.edit('bookings', id, (cur) => (cur ? (b = { ...cur, plan: plan || [], planAt: Date.now(), updatedAt: Date.now() }) : undefined));
+  if (!b) throw new Error('الحجز ده اتمسح من جهاز تاني');
   await log('booking', id, `${plan ? `الباقي اتقسّط على ${plan.length} مواعيد` : 'اتشال التقسيط'} · حجز ${b.no}`);
 }
 
-export async function cancel(b, { refund = 0, method, reason = '' }) {
+// insBack: رد التأمين اللي معانا (محتاج صلاحية التسليم والاستلام)
+export async function cancel(b, { refund = 0, method, reason = '', insBack = false }) {
   must('booking.cancel');
+  if (insBack) must('booking.handover');
+  b = await step(b.id, ['reserved'], () => ({ status: 'cancelled', cancelReason: reason, cancelledAt: Date.now() }));
   await addPayment(b, 'refund', refund, method, reason);
-  b.status = 'cancelled'; b.cancelReason = reason; b.cancelledAt = Date.now();
-  await saveBooking(b);
+  if (insBack) await addPayment(b, 'ins_out', summary(b, await paymentsOf(b.id)).insHeld, method);
+  await log('booking', b.id, `اتلغى حجز ${b.no} · ${b.dressCode}`);
   const d = await db.get('dresses', b.dressId);
   if (d?.status === 'booked') await setDressStatus(b.dressId, 'available');
   await syncDress(b.dressId);

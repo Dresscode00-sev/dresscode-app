@@ -1,16 +1,14 @@
 // فساتين كتير مرة واحدة: صور كتير، كل صورة (أو كام صورة ورا بعض) فستان بكوده لوحده.
 import { esc, icon, $, $$, toast, stagger } from '../ui.js';
 import { db, uid } from '../db.js';
-import { settings, saveSettings, saveDress, nextCode, sortSizes } from '../store.js';
+import { settings, saveSettings, saveDress, nextCode, sortSizes, num, latin } from '../store.js';
 import { can } from '../auth.js';
 import { processPhoto } from '../images.js';
 import { celebrate } from '../motion.js';
 import { setLeave } from '../leave.js';
 
 export const title = 'فساتين كتير بصورهم';
-const west = (v) => String(v || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
-const num = (v) => { const n = west(v).replace(/[^\d.]/g, ''); return n === '' ? null : Number(n); };
-export const parseSizes = (v, known = []) => sortSizes([...new Set(west(v).split(/[\s,،/+-]+/).filter(Boolean).map((x) => known.find((k) => k.toLowerCase() === x.toLowerCase()) || x.toUpperCase()))]);
+export const parseSizes = (v, known = []) => sortSizes([...new Set(latin(v).split(/[\s,،/+-]+/).filter(Boolean).map((x) => known.find((k) => k.toLowerCase() === x.toLowerCase()) || x.toUpperCase()))]);
 // صورة صغيرة للعرض بس: 50 صورة موبايل بحجمها الكامل بتوقّف الجهاز
 async function mini(file) {
   const b = await createImageBitmap(file, { resizeWidth: 260, resizeQuality: 'medium' });
@@ -124,7 +122,7 @@ export async function render(el, _p, { navigate }) {
       } catch (x) { failed = x; for (const k of saved) await db.del('photos', k).catch(() => {}); break; }
     }
     items.push(...left);
-    if (known.size > s.sizes.length && can('settings')) { s.sizes = sortSizes([...known]); await saveSettings(s); }
+    if (known.size > s.sizes.length && can('settings')) { const now = await settings(); s.sizes = now.sizes = sortSizes([...new Set([...now.sizes, ...known])]); await saveSettings(now); }
     for (const t of s.types) bases[t.name] = await nextCode(t.name);
     busy = false; if (!el.isConnected) return;
     el.classList.remove('is-saving'); pr.hidden = true; $('#bk-stop', el).hidden = true; $('#bk-s', el).hidden = false;

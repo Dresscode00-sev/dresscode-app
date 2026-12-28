@@ -18,7 +18,7 @@
 // صاحبة المحل بتدخل بيوزر وباسورد (u.pw = true): نفس باسورد حساب السحابة هو اللي بيقفل مفتاحها،
 // فالدخول شغال من غير نت كمان. نسخة من الباسورد مقفولة بمفتاحها العام (u.apw) عشان كود الاسترجاع يقدر يغيّره على السيرفر.
 import { db, uid, onChange, setActor } from './db.js';
-import { useAccount } from './cloud.js';
+import { useAccount, newAccount, connected, call, syncWait } from './cloud.js';
 import { toEmail, toUser } from './remember.js';
 
 export const PERMS = [
@@ -131,6 +131,7 @@ let me = null;             // الموظفة اللي داخلة
 let myPriv = null;         // المفتاح الخاص بتاعها (في الذاكرة بس)
 const scope = {};          // مفاتيح الخزن المفتوحة
 let idPriv = null, idPub = null;
+let idOld = [];            // مفاتيح البطايق القديمة: صورة اتصورت على جهاز لسه ماعرفش بالمفتاح الجديد بتفتح بيها
 // من غير رقم سري: صاحبة المحل لوحدها على الجهاز، والبرنامج بيفتح على طول (meta 'solo': { name })
 let solo = null, soloIn = false;
 const subs = new Set();
@@ -165,6 +166,22 @@ const scopesOf = (u) => (u.active === false ? [] : Object.keys(SCOPES).filter((s
 export const needsVault = (p) => Object.values(SCOPES).includes(p);
 
 async function saveStaff() { await db.setMeta('staff', staff); }
+// أي تعديل على الموظفين بيبدأ من آخر نسخة محفوظة (ممكن تكون نزلت من جهاز تاني حالاً)، ولو وقع في النص مبيسيبش نص تعديل في الذاكرة
+let turn = Promise.resolve();
+function edit(fn) {
+  const run = async () => {
+    const fresh = async () => { staff = await db.meta('staff', null) || staff; if (me) me = people().find((x) => x.id === me.id) || me; };
+    await fresh();
+    try { const r = await fn(); await saveStaff(); return r; } catch (e) { await fresh(); throw e; }
+  };
+  const p = turn.then(run);
+  turn = p.catch(() => {});
+  return p;
+}
+// تغيير صلاحيات أو مفاتيح: بنجيب آخر تعديلات الأجهزة التانية الأول (لو فيه نت، ومن غير ما نستنى كتير)
+const latest = async () => { if (connected() && navigator.onLine) { await Promise.race([syncWait().catch(() => {}), new Promise((r) => setTimeout(r, 6000))]); await reloading; } };
+// آخر دخول: بيتسجل على الجهاز ده بس. لو اترفع مع قايمة الموظفين كان ممكن قايمة قديمة تمسح الجديدة
+const sawIn = async (u) => { u.lastAt = Date.now(); await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === u.id); if (x) x.lastAt = u.lastAt; return r; }); };
 async function audit(ref, text) {
   await db.put('log', { id: uid(), at: Date.now(), kind: 'staff', ref, text, by: me?.name || 'البرنامج', byId: me?.id || null });
 }
@@ -182,9 +199,8 @@ async function reloadStaff() {
   if (!me) return fire();
   const u = people().find((x) => x.id === me.id);
   if (!u || u.active === false || u.pub !== me.pub) { lock(); return; }
-  const keysChanged = JSON.stringify(u.keys || {}) !== JSON.stringify(me.keys || {});
-  me = u;
-  if (keysChanged && myPriv) await openVault(myPriv);
+  me = u; idPub = null;
+  if (myPriv) await openVault(myPriv);
   fire();
 }
 onChange((name) => { if (name === 'meta-remote') reloading = (reloading || Promise.resolve()).then(reloadStaff).catch(() => {}); });
@@ -221,7 +237,7 @@ export function startIdle() {
 
 export function lock() {
   if (!me) return;
-  me = null; myPriv = null; idPriv = null;
+  me = null; myPriv = null; idPriv = null; idOld = [];
   for (const k of Object.keys(scope)) delete scope[k];
   sessionStorage.removeItem(SK);
   fire();
@@ -261,18 +277,32 @@ async function checkPin(u, pin, box = u.box, key = u.id) {
 }
 
 async function openVault(priv) {
-  myPriv = priv; idPriv = null; idPub = null;
+  const who = me, keys = {};
+  myPriv = priv; idPub = null;
+  // نسخة المفتاح ممكن تكون في الخزنة نفسها (v.keys، بتتكتب مع كل تغيير مفاتيح فعمرها ما تبعد عنها) أو عند الموظفة
+  const v = await db.meta('vault');
+  let now = null, olds = [];
+  for (const sc of Object.keys(SCOPES)) {
+    for (const w of [v?.keys?.[sc]?.[who.id], who.keys?.[sc]]) {
+      if (!w || keys[sc]) continue;
+      try {
+        const S = await subtle.unwrapKey('raw', unb64(w), priv, OAEP, AES, true, AES_USE);
+        if (sc === 'id') now = await openBox(S, v.idPriv); // مش راكب؟ صور البطايق بس اللي بتستنى، والدخول شغال عادي
+        else if (v?.gh) await unseal(S, v.gh);
+        keys[sc] = S;
+      } catch { /* مفتاح قديم بعد تغيير */ }
+    }
+  }
+  if (now) for (const o of v.oldIds || []) { try { olds.push(await openBox(keys.id, o.priv)); } catch { /* */ } }
+  if (me !== who && me?.id !== who.id) return; // اتقفل واحنا بنفتح
   for (const k of Object.keys(scope)) delete scope[k];
-  for (const [sc, w] of Object.entries(me.keys || {})) {
-    try { scope[sc] = await subtle.unwrapKey('raw', unb64(w), priv, OAEP, AES, true, AES_USE); } catch { /* مفتاح قديم بعد تغيير */ }
-  }
-  if (scope.id) {
-    const v = await db.meta('vault');
-    idPriv = await subtle.unwrapKey('pkcs8', unb64(v.idPriv.data), scope.id, { name: 'AES-GCM', iv: unb64(v.idPriv.iv) }, OAEP_KEY, true, ['decrypt', 'unwrapKey']);
-  }
+  Object.assign(scope, keys); idPriv = now; idOld = olds;
 }
+const openBox = (S, box) => subtle.unwrapKey('pkcs8', unb64(box.data), S, { name: 'AES-GCM', iv: unb64(box.iv) }, OAEP_KEY, true, ['decrypt', 'unwrapKey']);
+const lockBox = async (S, key) => { const iv = rand(12); return { iv: b64(iv), data: b64(await subtle.wrapKey('pkcs8', key, S, { name: 'AES-GCM', iv })) }; };
 
 export async function login(id, pin) {
+  await turn;
   const u = people().find((x) => x.id === id && x.active !== false);
   if (!u) throw new Error('الحساب ده مش موجود أو موقوف');
   await enter(u, await checkPin(u, pin), `دخول: ${u.name}`);
@@ -280,8 +310,7 @@ export async function login(id, pin) {
 async function enter(u, priv, text) {
   me = u;
   await openVault(priv);
-  u.lastAt = Date.now();
-  await saveStaff();
+  await sawIn(u);
   remember(); lastAct = Date.now();
   await audit(u.id, text);
   await sealLeftovers();
@@ -304,8 +333,8 @@ export async function loginAccount(id, password) {
   let priv;
   try { priv = await checkPin(o, acctSecret(o.acctEmail, password), o.acct); }
   catch (e) { throw Object.assign(e, { message: e.message.replace('الرقم غلط', 'الباسورد غلط') }); }
-  await putPassword(o, priv, o.acctEmail, password);
-  await enter(o, priv, `دخول: ${o.name}`);
+  await edit(() => putPassword(owner(), priv, o.acctEmail, password));
+  await enter(owner(), priv, `دخول: ${o.name}`);
 }
 async function putPassword(o, priv, email, password) {
   o.box = await lockPriv(priv, password);
@@ -315,8 +344,7 @@ async function putPassword(o, priv, email, password) {
 // صاحبة محل داخلة: يوزر وباسورد لأول مرة، أو باسورد جديد
 export async function setPassword(email, password, note = 'غيّرت الباسورد') {
   needOwner();
-  await putPassword(me, myPriv, email, password);
-  await saveStaff();
+  await edit(() => putPassword(me, myPriv, email, password));
   await audit(me.id, note);
   fire();
 }
@@ -326,7 +354,7 @@ export async function accountPassword() {
 }
 // اسم المحل بيتسجل لحد ما التسجيل على السيرفر يخلص، عشان لو النت فصل في النص يكمل لوحده
 export const pendingShop = () => me?.newShop || '';
-export async function setPendingShop(name) { if (!me) return; if (name) me.newShop = name; else delete me.newShop; await saveStaff(); }
+export async function setPendingShop(name) { if (!me) return; await edit(() => { if (name) me.newShop = name; else delete me.newShop; }); }
 // نسيت الباسورد: الكود بيفتح مفتاحها، وchange بيغيّر الباسورد على السيرفر الأول (القديم، الجديد)
 export async function recoverPassword(code, password, change) {
   const o = owner();
@@ -336,9 +364,9 @@ export async function recoverPassword(code, password, change) {
   catch (e) { throw Object.assign(e, { message: e.message.replace('الرقم غلط', 'الكود غلط') }); }
   const old = o.apw ? dec.decode(await subtle.decrypt(OAEP, priv, unb64(o.apw))) : '';
   await change(o.acctEmail, old, password);
-  await putPassword(o, priv, o.acctEmail, password);
+  await edit(() => putPassword(owner(), priv, o.acctEmail, password));
   await clearFails(o.id);
-  await enter(o, priv, 'دخول بكود الاسترجاع وباسورد جديد');
+  await enter(owner(), priv, 'دخول بكود الاسترجاع وباسورد جديد');
 }
 
 // ---------- "افتكريني" ----------
@@ -388,11 +416,9 @@ export async function mySecret() {
   return dec.decode(await subtle.decrypt(OAEP, myPriv, unb64(me.cloud.sec)));
 }
 export async function setCloud(id, cloud) {
-  const u = people().find((x) => x.id === id);
-  if (!u) return;
-  u.cloud = cloud;
-  await saveStaff();
+  await edit(() => { const u = people().find((x) => x.id === id); if (u) u.cloud = cloud; });
 }
+export const dropClouds = () => edit(() => { for (const u of people()) delete u.cloud; });
 
 // بعد ما الصفحة تتعمل من الأول: نفس الموظفة بتكتب رقمها تاني عشان تفتح الخزن
 export async function unlock(pin) {
@@ -432,15 +458,17 @@ export async function setupOwner(name, pin, account = null) {
 }
 export const announce = () => fire();
 
+async function newBox(priv, newPin) {
+  await edit(async () => { owner().box = await lockPriv(priv, newPin); });
+  me = owner(); await openVault(priv);
+  await sawIn(me); remember();
+}
 // نسيت الرقم السري: كود الاسترجاع بيفتح المفتاح الخاص، ونعمل رقم جديد
 export async function recover(code, newPin) {
   const o = people().find((x) => x.role === 'owner');
   if (!o?.rec) throw new Error('مفيش كود استرجاع');
   const priv = await checkPin(o, normCode(code), o.rec, 'recovery');
-  o.box = await lockPriv(priv, newPin);
-  me = o; await openVault(priv);
-  o.lastAt = Date.now();
-  await saveStaff(); remember();
+  await newBox(priv, newPin);
   await audit(o.id, 'دخول بكود الاسترجاع وتغيير الرقم السري');
   fire();
   useAccount(o).catch(() => {});
@@ -452,9 +480,7 @@ const owner = () => people().find((x) => x.role === 'owner');
 export const acctRecovery = () => toUser(owner()?.acctEmail || '');
 export async function bindAccount(email, password) {
   needOwner();
-  me.acct = await lockPriv(myPriv, acctSecret(email, password));
-  me.acctEmail = toEmail(email);
-  await saveStaff();
+  await edit(async () => { me.acct = await lockPriv(myPriv, acctSecret(email, password)); me.acctEmail = toEmail(email); });
   await audit(me.id, 'الاسترجاع اتربط بحساب المحل');
 }
 export async function recoverWithAccount(email, password, newPin) {
@@ -463,10 +489,7 @@ export async function recoverWithAccount(email, password, newPin) {
   let priv;
   try { priv = await checkPin(o, acctSecret(email, password), o.acct, 'recovery'); }
   catch (e) { throw new Error(e.message.replace('الرقم غلط', 'الإيميل أو الباسورد غلط')); }
-  o.box = await lockPriv(priv, newPin);
-  me = o; await openVault(priv);
-  o.lastAt = Date.now();
-  await saveStaff(); remember();
+  await newBox(priv, newPin);
   await audit(o.id, 'دخول بحساب المحل وتغيير الرقم السري');
   fire();
   useAccount(o).catch(() => {});
@@ -474,15 +497,19 @@ export async function recoverWithAccount(email, password, newPin) {
 export async function newRecoveryCode() {
   needOwner();
   const code = recoveryCode();
-  me.rec = await lockPriv(myPriv, normCode(code));
-  await saveStaff();
+  await edit(async () => { me.rec = await lockPriv(myPriv, normCode(code)); });
   await audit(me.id, 'كود استرجاع جديد (القديم مبقاش شغال)');
   return code;
 }
 export async function changeMyPin(oldPin, newPin) {
-  const priv = await checkPin(me, oldPin);
-  me.box = await lockPriv(priv, newPin);
-  await saveStaff();
+  const priv = await checkPin(me, oldPin), box = await lockPriv(priv, newPin);
+  if (me.role !== 'owner' && connected()) {
+    // قايمة الموظفين صاحبة المحل بس اللي بتكتبها، فالسيرفر بيغيّر قفل الموظفة دي لوحدها. من غير كده الرقم القديم كان بيرجع
+    if (!navigator.onLine) throw new Error('محتاجة نت عشان الرقم يتغير على كل الأجهزة');
+    await call(null, 'set_my_box', { p_box: box });
+    await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === me.id); if (x) x.box = box; return r; });
+    me.box = box;
+  } else await edit(() => { me.box = box; });
   await audit(me.id, `غيّرت رقمها السري: ${me.name}`);
 }
 
@@ -493,21 +520,20 @@ function needOwner() {
 }
 export const validPin = (p) => new RegExp(`^\\d{${PIN_LEN}}$`).test(p) && !/^(\d)\1+$/.test(p) && !'0123456789'.includes(p) && !'9876543210'.includes(p);
 
-export async function addStaff({ name, perms, pin }) {
+export async function addStaff(o) { needOwner(); await latest(); const u = await edit(() => addOne(o)); await forgetMe(); await audit(u.id, `حساب جديد: ${u.name}`); return u; }
+async function addOne({ name, perms, pin }) {
   needOwner();
   if (!name?.trim()) throw new Error('اكتبي الاسم');
   if (people().some((x) => x.name === name.trim())) throw new Error('في حد بنفس الاسم');
   const { u } = await newUser({ name, role: 'staff', perms }, pin);
   for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
   staff.users.push(u);
-  if (!staff.autoLock && !staff.lockSet) staff.autoLock = 10;
-  await saveStaff();
-  await forgetMe(); // بقى فيه موظفين: دخول صاحبة المحل لازم بالباسورد
-  await audit(u.id, `حساب جديد: ${u.name}`);
+  if (!staff.autoLock && !staff.lockSet) staff.autoLock = 10; // بقى فيه موظفين: دخول صاحبة المحل لازم بالباسورد (forgetMe)
   return u;
 }
 
-export async function updateStaff(id, { name, perms, active }) {
+export async function updateStaff(id, o) { needOwner(); await latest(); const { u, text } = await edit(() => updateOne(id, o)); if (text) await audit(u.id, text); return u; }
+async function updateOne(id, { name, perms, active }) {
   needOwner();
   const u = people().find((x) => x.id === id);
   if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
@@ -522,17 +548,16 @@ export async function updateStaff(id, { name, perms, active }) {
   const after = scopesOf(u);
   for (const sc of after) if (!before.includes(sc)) u.keys[sc] = await grant(u, scope[sc]);
   for (const sc of before) if (!after.includes(sc)) { delete u.keys[sc]; await rotate(sc); }
-  await saveStaff();
   const added = u.perms.filter((p) => !oldPerms.includes(p)), removed = oldPerms.filter((p) => !u.perms.includes(p));
   const bits = [];
   if (added.length) bits.push(`زودت: ${added.map(permLabel).join('، ')}`);
   if (removed.length) bits.push(`شالت: ${removed.map(permLabel).join('، ')}`);
   if (wasActive !== (u.active !== false)) bits.push(u.active === false ? 'وقفت الحساب' : 'رجّعت الحساب');
-  if (bits.length) await audit(u.id, `صلاحيات ${u.name}: ${bits.join(' · ')}`);
-  return u;
+  return { u, text: bits.length ? `صلاحيات ${u.name}: ${bits.join(' · ')}` : '' };
 }
 
-export async function resetPin(id, pin) {
+export async function resetPin(id, pin) { needOwner(); await latest(); const u = await edit(() => resetOne(id, pin)); await audit(u.id, `رقم سري جديد لـ ${u.name}`); }
+async function resetOne(id, pin) {
   needOwner();
   const u = people().find((x) => x.id === id);
   if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
@@ -541,22 +566,21 @@ export async function resetPin(id, pin) {
   u.box = await lockPriv(pair.privateKey, pin);
   u.keys = {};
   for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
-  // باسورد السحابة القديم كان مقفول بالمفتاح القديم: هيتعمل حساب سحابة جديد ليها
-  if (u.cloud) u.cloud = { ...u.cloud, stale: true };
+  // باسورد السحابة القديم كان مقفول بالمفتاح القديم: بيتعمل حساب سحابة جديد ليها، وينزل مع الرقم الجديد في مرة واحدة
+  if (u.cloud) u.cloud = await newAccount(u) || { ...u.cloud, stale: true };
   await clearFails(u.id);
-  await saveStaff();
-  await audit(u.id, `رقم سري جديد لـ ${u.name}`);
+  return u;
 }
 
-export async function removeStaff(id) {
+export async function removeStaff(id) { needOwner(); await latest(); const u = await edit(() => removeOne(id)); await audit(id, `مسح حساب ${u.name}`); }
+async function removeOne(id) {
   needOwner();
   const u = people().find((x) => x.id === id);
   if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
   const had = scopesOf(u);
   staff.users = staff.users.filter((x) => x.id !== id);
   for (const sc of had) await rotate(sc);
-  await saveStaff();
-  await audit(id, `مسح حساب ${u.name}`);
+  return u;
 }
 
 // شيل الرقم السري: لما صاحبة المحل لوحدها (مفيش موظفين) والجهاز مش مربوط بالسحابة.
@@ -590,9 +614,7 @@ export async function disableProtection(pin, isConnected) {
 
 export async function setAutoLock(min) {
   needOwner();
-  staff.lockSet = true;
-  staff.autoLock = Math.max(0, Math.min(240, Number(min) || 0));
-  await saveStaff();
+  await edit(() => { staff.lockSet = true; staff.autoLock = Math.max(0, Math.min(240, Number(min) || 0)); });
 }
 
 // تغيير مفاتيح خزنة: مفتاح جديد، والبيانات بتتقفل بيه، ونسخة لكل حد لسه معاه الصلاحية
@@ -603,24 +625,29 @@ async function rotate(sc) {
     const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
     for (const card of await db.all('idcards')) {
       if (!card.ek) continue;
-      const k = await subtle.unwrapKey('raw', unb64(card.ek), idPriv, OAEP, AES, true, ['encrypt', 'decrypt']);
+      const k = await cardKey(card, true).catch(() => null);
+      if (!k) continue; // صورة مقفولة بمفتاح مش معانا: بتفضل زي ما هي، ومبتوقفش مسح الموظفة
       card.ek = b64(await subtle.wrapKey('raw', k, pair.publicKey, OAEP));
       await db.put('idcards', card);
     }
-    const iv = rand(12);
+    // المفاتيح القديمة بتتشال جوه الخزنة الجديدة: جهاز كان من غير نت ممكن يكون لسه بيقفل بيها
+    const olds = [idPriv, ...idOld].filter(Boolean).slice(0, 12);
+    v.oldIds = await Promise.all(olds.map(async (key) => ({ id: uid(), priv: await lockBox(S, key) })));
     v.idPub = b64(await subtle.exportKey('spki', pair.publicKey));
-    v.idPriv = { iv: b64(iv), data: b64(await subtle.wrapKey('pkcs8', pair.privateKey, S, { name: 'AES-GCM', iv })) };
-    idPriv = pair.privateKey; idPub = null;
+    v.idPriv = await lockBox(S, pair.privateKey);
+    idPriv = pair.privateKey; idPub = null; idOld = olds;
   } else if (sc === 'gh') {
     const token = v.gh && scope.gh ? dec.decode(await unseal(scope.gh, v.gh)) : '';
     v.gh = token ? await seal(S, enc.encode(token)) : null;
   }
-  await db.setMeta('vault', v);
-  scope[sc] = S;
+  const all = {};
   for (const u of people()) {
-    if (scopesOf(u).includes(sc)) u.keys = { ...u.keys, [sc]: await grant(u, S) };
+    if (scopesOf(u).includes(sc)) { all[u.id] = await grant(u, S); u.keys = { ...u.keys, [sc]: all[u.id] }; }
     else if (u.keys) delete u.keys[sc];
   }
+  v.keys = { ...v.keys, [sc]: all };
+  await db.setMeta('vault', v);
+  scope[sc] = S;
 }
 
 // ---------- صور البطاقة ----------
@@ -636,10 +663,15 @@ export async function sealImage(blob) {
   const data = await subtle.encrypt({ name: 'AES-GCM', iv }, k, await blob.arrayBuffer());
   return { ek: b64(await subtle.wrapKey('raw', k, await idPubKey(), OAEP)), iv: b64(iv), data, type: blob.type || 'image/jpeg' };
 }
+async function cardKey(card, raw = false) {
+  let err;
+  for (const p of [idPriv, ...idOld]) { if (!p) continue; try { return await subtle.unwrapKey('raw', unb64(card.ek), p, OAEP, AES, raw, raw ? ['encrypt', 'decrypt'] : ['decrypt']); } catch (e) { err = e; } }
+  throw err || new Error('locked');
+}
 export async function openImage(card) {
   if (card.blob) return card.blob;
   if (!idPriv) throw new Error('locked');
-  const k = await subtle.unwrapKey('raw', unb64(card.ek), idPriv, OAEP, AES, false, ['decrypt']);
+  const k = await cardKey(card);
   return new Blob([await subtle.decrypt({ name: 'AES-GCM', iv: unb64(card.iv) }, k, card.data)], { type: card.type || 'image/jpeg' });
 }
 // أي صورة اتحفظت من غير تشفير (قبل التفعيل) بتتشفر

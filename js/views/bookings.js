@@ -1,9 +1,9 @@
 import { esc, icon, $, $$, stagger, countUp, still, reduced } from '../ui.js';
 import { onChange } from '../db.js';
-import { allBookings, isActive, isLate, pickupMissed, blockEnd, effectiveReturn, BSTATUS, syncAll } from '../bookings.js';
+import { allBookings, isActive, isLate, pickupMissed, blockStart, blockEnd, effectiveReturn, BSTATUS, syncAll } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
 import { today, addDays, monthGrid, monthName, WEEK, fmt, rel, parse, iso } from '../dates.js';
-import { normalizePhone, feat } from '../store.js';
+import { normalizePhone, feat, norm } from '../store.js';
 import { openWaits, canWait } from '../waits.js';
 import { waitCard, waitClick } from '../waitui.js';
 import { dressThumb } from '../bookui.js';
@@ -79,12 +79,13 @@ export async function render(el, _p, { navigate }) {
     const cells = monthGrid(state.y, state.m);
     const act = list.filter((b) => b.status !== 'cancelled' && (!state.dress || b.dressId === state.dress));
     const phase = (b, day) => {
-      if (day < b.pickup) return null;
-      if (b.kind === 'sale') return day === b.pickup ? 'p' : null;
+      const from = blockStart(b); // سلّمتيه بدري: من يوم ما خرج
+      if (day < from) return null;
+      if (b.kind === 'sale') return day === from ? 'p' : null;
       const end = blockEnd(b);
       if (day > end) return null;
       if (b.status === 'returned' && b.returnedAt && day > iso(new Date(b.returnedAt))) return null;
-      if (day === b.pickup) return 'p';
+      if (day === from) return 'p';
       if (day === b.event) return 'e';
       if (isLate(b) && day > b.ret && day <= today()) return 'm';
       if (day === b.ret) return 'r';
@@ -126,26 +127,31 @@ export async function render(el, _p, { navigate }) {
   }
 
   // ---------- كل الحجوزات ----------
-  function allView() {
-    const tx = state.text.trim(), digits = normalizePhone(tx).replace(/^20/, '');
+  const allRows = () => {
+    const tx = norm(state.text).replace(/^#/, ''), digits = normalizePhone(tx).replace(/^20/, '');
     const rows = list.filter((b) => {
       if (state.status === 'active' && !isActive(b)) return false;
       if (state.status !== 'active' && state.status && b.status !== state.status) return false;
       if (!tx) return true;
       const c = ctx.customers.get(b.customerId);
-      return b.dressCode?.toLowerCase().includes(tx.toLowerCase()) || String(b.no).includes(tx) || c?.name?.includes(tx) || (digits.length >= 3 && c?.phone?.includes(digits));
+      return norm(b.dressCode).includes(tx) || String(b.no).includes(tx) || norm(c?.name).includes(tx) || (digits.length >= 3 && c?.phone?.includes(digits));
     }).sort((a, b) => (state.status === 'active' ? (a.pickup < b.pickup ? -1 : 1) : b.createdAt - a.createdAt));
+    return rows.length ? rows.map((b) => rowHTML(b, ctx, {})).join('') : `<div class="empty">${icon('calendar')}<p>مفيش حجوزات بالمواصفات دي.</p></div>`;
+  };
+  function allView() {
     const chip = (v, l) => `<button class="chip${state.status === v ? ' is-on' : ''}" data-st="${v}">${l} <b>${v === 'active' ? list.filter(isActive).length : v ? list.filter((b) => b.status === v).length : list.length}</b></button>`;
     return `
     <div class="tools"><label class="search">${icon('search')}<input id="bq" type="search" value="${esc(state.text)}" placeholder="دوّري برقم الحجز أو الكود أو اسم العميلة أو رقمها" aria-label="بحث"></label></div>
     <div class="tools"><div class="chips">${chip('active', 'الشغالة')}${Object.entries(BSTATUS).map(([k, v]) => chip(k, v.label)).join('')}${chip('', 'الكل')}</div></div>
-    <div class="rows" id="all-rows">${rows.length ? rows.map((b) => rowHTML(b, ctx, {})).join('') : `<div class="empty">${icon('calendar')}<p>مفيش حجوزات بالمواصفات دي.</p></div>`}</div>`;
+    <div class="rows" id="all-rows">${allRows()}</div>`;
   }
 
   async function paint({ load = true, calm = false } = {}) {
     if (load) { await syncAll(); [list, ctx] = await Promise.all([allBookings(), loadCtx()]); waits = wOn ? await openWaits() : []; }
     const wn = $('#wt-n', el), wf = waits.filter((x) => x.free && x.w.st === 'wait').length; if (wn) { wn.hidden = !wf; wn.textContent = wf; }
     const act = list.filter(isActive).length;
+    // تحديث جاي من جهاز تاني وهي بتدوّر: القايمة بس اللي بتتغير، والكتابة متتقطعش
+    if (calm && state.v === 'all' && document.activeElement?.id === 'bq' && $('#all-rows', el)) { const r = $('#all-rows', el); r.innerHTML = allRows(); still(() => stagger(r)); return; }
     $('#sub', el).textContent = act ? `${act} حجز شغال · ${list.filter(isLate).length ? list.filter(isLate).length + ' متأخر' : 'مفيش متأخرين'}` : 'لسه مفيش حجوزات شغالة';
     paintSeg();
     const body = $('#body', el);
@@ -199,9 +205,7 @@ export async function render(el, _p, { navigate }) {
   el.addEventListener('input', (e) => {
     if (e.target.id === 'bq') {
       state.text = e.target.value;
-      const pos = e.target.selectionStart;
-      paint({ load: false, calm: true });
-      const i = $('#bq', el); i.focus(); i.setSelectionRange(pos, pos);
+      const r = $('#all-rows', el); r.innerHTML = allRows(); still(() => stagger(r));
     }
   });
 

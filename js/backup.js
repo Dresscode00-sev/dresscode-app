@@ -2,6 +2,7 @@
 // التشفير: PBKDF2 (300 ألف لفة) ← AES-GCM. من غير الباسورد الملف مالوش أي لازمة، حتى لو اتسرق.
 // الاسترجاع بيبدّل اللي على الجهاز كله بالملف (والرقم السري بيرجع زي ما كان وقت النسخة).
 import { db, STORES, NEW_STORES, LOCAL_META } from './db.js';
+import { asBlob } from './images.js';
 
 const MAGIC = 'dresscode-backup';
 const V = 1;
@@ -55,11 +56,18 @@ export async function counts() {
 // ready: مفتاح جاهز للنسخة اليومية (autobackup.js). light: من غير الأصول الكاملة للصور
 export async function makeBackup(password, { shop = '', ready = null, light = false } = {}) {
   if (!ready && (!password || password.length < 8)) throw new Error('الباسورد لازم 8 حروف على الأقل');
-  const data = {};
+  const data = {}; let missing = 0;
+  // الصور اللي على السحابة بس بتنزل جوه النسخة، عشان الملف يكفي لوحده
+  const grab = async (v) => { if (typeof v !== 'string' || !v) return v; try { return await asBlob(v); } catch { missing++; return v; } };
   for (const s of STORES) {
     let rows = await db.all(s);
     if (s === 'meta') rows = rows.filter((r) => !SKIP_META.has(r.key));
     if (light && s === 'photos') rows = rows.map((r) => ({ ...r, original: null }));
+    if (s === 'photos') {
+      const out = [];
+      for (const r of rows) { const versions = {}; for (const [k, v] of Object.entries(r.versions || {})) versions[k] = await grab(v); out.push({ ...r, original: await grab(r.original), versions }); }
+      rows = out;
+    }
     data[s] = await pack(rows);
   }
   const plain = await gz(enc.encode(JSON.stringify(data)), 'in');
@@ -67,7 +75,7 @@ export async function makeBackup(password, { shop = '', ready = null, light = fa
   const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, ready?.key || await keyFrom(password, salt), plain);
   const n = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
   const file = { app: MAGIC, v: V, at: Date.now(), shop, counts: n, gz: typeof CompressionStream !== 'undefined', salt: b64(salt), iv: b64(iv), data: b64(ct) };
-  return new Blob([JSON.stringify(file)], { type: 'application/json' });
+  return Object.assign(new Blob([JSON.stringify(file)], { type: 'application/json' }), { missing });
 }
 
 export function backupName(shop = '') {
@@ -101,14 +109,9 @@ export async function readBackup(file, password) {
 export async function restoreBackup({ data }) {
   // نسخة قديمة من قبل البروفات والإكسسوارات: الأنواع الجديدة بترجع فاضية
   for (const s of STORES) { if (!data[s] && NEW_STORES.includes(s)) data[s] = []; if (!Array.isArray(data[s])) throw new Error('الملف ناقص أو بايظ'); }
-  await db.clearAll();
-  for (const s of STORES) {
-    for (const row of data[s]) {
-      if (s === 'meta' && (SKIP_META.has(row.key) || (LOCAL_META.has(row.key) && !['seeded', 'sizesV2', 'solo'].includes(row.key)))) continue;
-      await db.putRemote(s, unpack(row));
-    }
-    db.changed(s);
-  }
+  const rows = {};
+  for (const s of STORES) rows[s] = data[s].filter((row) => !(s === 'meta' && (SKIP_META.has(row.key) || (LOCAL_META.has(row.key) && !['seeded', 'sizesV2', 'solo'].includes(row.key))))).map(unpack);
+  await db.replaceAll(rows);
   // البيانات اتجابت من ملف، فمفيش حاجة "لسه هتترفع" على أي سحابة
   sessionStorage.removeItem('dc.session');
 }

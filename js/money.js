@@ -6,7 +6,7 @@
 //   ins   التأمينات اللي معانا للعملاء
 import { db, uid } from './db.js';
 import { log, money } from './store.js';
-import { PAY, summary, isActive } from './bookings.js';
+import { PAY, summary } from './bookings.js';
 import { today, addDays, iso } from './dates.js';
 import { user, must, isOwner } from './auth.js';
 
@@ -77,7 +77,7 @@ export function balances(pays, methods) {
   return { by, ins };
 }
 
-// فلوس جاية: باقي الحجوزات الشغالة، والتعويضات اللي على العملاء
+// فلوس جاية: باقي أي حجز متلغاش (حتى لو الفستان رجع أو اتباع)، والتعويضات اللي على العملاء
 export function receivables(bs, pays) {
   const byB = new Map();
   for (const p of pays) if (p.bookingId) (byB.get(p.bookingId) || byB.set(p.bookingId, []).get(p.bookingId)).push(p);
@@ -85,7 +85,7 @@ export function receivables(bs, pays) {
   for (const b of bs) {
     if (b.status === 'cancelled') continue;
     const m = summary(b, byB.get(b.id) || []);
-    if (isActive(b) && m.due > 0) due.push({ b, amount: m.due });
+    if (m.due > 0) due.push({ b, amount: m.due });
     if (m.debt > 0) debts.push({ b, amount: m.debt });
   }
   due.sort((a, b) => (a.b.pickup < b.b.pickup ? -1 : 1));
@@ -98,7 +98,7 @@ export async function addManual({ kind, amount, method, category = '', note = ''
   if (amount <= 0) throw new Error('اكتبي المبلغ');
   // لو اختارتي يوم قديم، الحركة بتتسجل في اليوم ده (الضهر)
   const at = day && day !== today() ? new Date(day + 'T12:00:00').getTime() : Date.now();
-  const p = { id: uid(), kind, amount, method, category, note, at, by: user()?.name || 'الأدمن', byId: user()?.id || null, manual: true };
+  const p = { id: uid(), kind, amount, method, category, note, at, createdAt: Date.now(), by: user()?.name || 'الأدمن', byId: user()?.id || null, manual: true };
   if (kind === 'expense' && dress) { p.dressId = dress.id; p.dressCode = dress.code; }
   await db.put('payments', p);
   await log('money', p.id, `${KIND[kind].label}${category ? ` (${category})` : ''} ${money(amount)}${p.dressCode ? ` · ${p.dressCode}` : ''}${note ? ` · ${note}` : ''}`);
@@ -120,8 +120,15 @@ export async function saveCount({ method, expected, counted, note }) {
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));
   if (rec.diff) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
-  await log('money', rec.id, `عدّ ${method}: المفروض ${money(expected)}، اتعدّ ${money(counted)}${rec.diff ? `، فرق ${money(rec.diff)}` : ''}`);
+  await log('money', rec.id, `عدّ ${method}: اتعدّ ${money(counted)}`); // المفروض والفرق بيظهروا للي بتشوف الفلوس بس (countLog)
   return rec;
+}
+// سطر العدّ في السجل: الرقم المفروض والفرق للي معاها "تشوف الفلوس" بس (والسطور القديمة كان مكتوب فيها)
+export function countLog(l, counts, full) {
+  if (l.kind !== 'money' || !/^عدّ /.test(l.text || '')) return l.text;
+  if (!full) return l.text.replace(/: المفروض .*?(?=، اتعدّ )، /, ': ').replace(/، فرق .*$/, '');
+  const c = counts.find((x) => x.id === l.ref);
+  return !c || /المفروض/.test(l.text) ? l.text : `${l.text}${c.diff ? `، ${c.diff < 0 ? 'ناقص' : 'زيادة'} ${money(Math.abs(c.diff))}` : '، مظبوط'}`;
 }
 export const drawerCounts = () => db.meta('drawerCounts', []);
 

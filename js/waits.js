@@ -2,7 +2,7 @@
 // محدش بيتحجز له لوحده: إنتي اللي بتكلمي وتأكدي، بالترتيب (اللي سجلت الأول قبل اللي بعدها).
 import { db, uid } from './db.js';
 import { log, settings, normalizePhone, validPhone } from './store.js';
-import { isActive, blockEnd } from './bookings.js';
+import { isActive, blockStart, blockEnd } from './bookings.js';
 import { user, canAny } from './auth.js';
 import { today, addDays, overlaps, validDate, fmt } from './dates.js';
 
@@ -10,7 +10,7 @@ export const canWait = () => canAny(['booking.create', 'booking.edit']);
 export const isOpenWait = (w, t = today()) => ['wait', 'told'].includes(w.st) && w.event >= t;
 // الأيام اللي الفستان محتاج يبقى فاضي فيها عشان المناسبة دي
 export function waitRange(event, s, t = today()) { const p = addDays(event, -s.pickupBefore); return [p < t ? t : p, addDays(event, s.returnAfter + s.cleanDays)]; }
-export const isFree = (w, bookings, s, t = today()) => { const [a, z] = waitRange(w.event, s, t); return !bookings.some((b) => b.dressId === w.dressId && isActive(b) && overlaps(a, z, b.pickup, blockEnd(b))); };
+export const isFree = (w, bookings, s, t = today()) => { const [a, z] = waitRange(w.event, s, t); return !bookings.some((b) => b.dressId === w.dressId && isActive(b) && overlaps(a, z, blockStart(b), blockEnd(b))); };
 // المفتوح كله: { w, free, pos } بالدور، والفاضي فوق
 export function sortWaits(ws, bookings, s, dress = () => true, t = today()) {
   const l = ws.filter((w) => isOpenWait(w, t)).sort((x, y) => x.createdAt - y.createdAt).map((w) => ({ w, free: !!dress(w.dressId) && isFree(w, bookings, s, t) }));
