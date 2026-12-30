@@ -1,8 +1,9 @@
 // منطق الشغل: الفساتين، الأنواع والمقاسات، ومحتوى الموقع.
 import { db, uid } from './db.js';
 import { SITE, SAMPLE } from './seed.js';
-import { user, must } from './auth.js';
+import { user, must, can } from './auth.js';
 import { AUTO_DEFAULT, mergeAuto } from './plan.js';
+import { mergeDeep, mergeIds } from './merge.js';
 
 export const STATUSES = [
   { id: 'available', label: 'متاح', tone: 'ok' },
@@ -71,7 +72,7 @@ async function migrateSizes() {
     if (!d.sample || !d.sizes?.some((z) => map[z])) continue;
     d.sizes = sortSizes([...new Set(d.sizes.map((z) => map[z] || z))]);
     await db.put('dresses', d);
-    await db.setMeta('siteDirty', true);
+    await markDirty();
   }
   await db.setMeta('sizesV2', true);
 }
@@ -114,13 +115,26 @@ export async function site() {
   s.brand = { ...SITE.brand, ...s.brand, social: { ...SITE.brand.social, ...(s.brand?.social || {}) } };
   return s;
 }
+// ختم جديد مع كل تعديل (مش "true"): نشرة شغالة أو جهاز تاني مايمسحوش علامة تعديل حصل بعدهم
+export const markDirty = () => db.setMeta('siteDirty', uid());
+// لينك موقع المحل ده، من المستودع المربوط. '' = المحل لسه مالوش موقع
+export async function siteUrl() {
+  const g = await db.meta('github', null) || {}, v = await db.meta('vault', null), had = g.token || v?.gh || await db.meta('publishedAt', null);
+  const owner = g.owner || (had ? 'Dresscode00-sev' : ''), repo = g.repo || (had ? 'dresscode' : '');
+  return owner && repo ? `https://${owner.toLowerCase()}.github.io/${repo.toLowerCase() === `${owner}.github.io`.toLowerCase() ? '' : repo + '/'}` : '';
+}
 // حجز اتغير: لو الأيام بتنزل على الموقع لوحدها مايبقاش "تعديل مستني النشر"
 export async function markDays() {
   const { pub } = await settings();
   if (pub.days && await db.meta('publishedAt', null) && ((await db.meta('vault', null))?.gh || (await db.meta('github', null))?.token)) return;
-  await db.setMeta('siteDirty', true);
+  await markDirty();
 }
-export async function saveSite(s) { await db.setMeta('site', s); await db.setMeta('siteDirty', true); }
+// was: المحتوى زي ما كان لما الصفحة اتفتحت. اللي اتغير بعدها هنا بس هو اللي بيتكتب، فتعديل جهاز تاني مايضيعش. بترجع اللي اتحفظ
+export async function saveSite(s, was = null) {
+  let out = s;
+  if (was) await db.edit('meta', 'site', (cur) => ({ key: 'site', value: (out = structuredClone(cur?.value ? mergeDeep(was, s, cur.value) : s)) })); else await db.setMeta('site', s);
+  await markDirty(); return out;
+}
 
 // فساتين اتمسحت ولسه في مهلة الرجوع (js/remove.js): مخفية من كل الشاشات
 const TRASH = 'dc.trash';
@@ -147,23 +161,26 @@ export async function saveDress(d) {
   await db.put('dresses', d);
   // لو الكود اتغير، الحجوزات بتاخد الكود الجديد
   for (const b of await db.byIndex('bookings', 'dressId', d.id)) if (b.dressCode !== d.code) { b.dressCode = d.code; await db.put('bookings', b); }
-  await db.setMeta('siteDirty', true);
+  await markDirty();
   await log('dress', d.id, `تعديل فستان ${d.code}`);
   return d;
 }
 
 // تعديل خانات بس على آخر نسخة: لو الفستان اتحجز أو اتسلّم والصفحة مفتوحة، حالته الجديدة بتفضل
-export async function patchDress(id, ch) {
+// was: الفستان زي ما كان لما الصفحة اتفتحت. الصور اللي جهاز تاني ضافها في النص بتفضل
+export async function patchDress(id, ch, was = null) {
   const ok = await db.edit('dresses', id, (r) => {
     if (!r) return undefined;
     const n = { ...r, ...ch, updatedAt: Date.now() };
+    if (was && ch.photos) n.photos = mergeIds(was.photos, ch.photos, r.photos || []);
     for (const k of Object.keys(ch)) if (ch[k] === undefined) delete n[k];
     return n;
   });
   if (!ok) return null;
   const d = await db.get('dresses', id);
-  if (ch.code) for (const b of await db.byIndex('bookings', 'dressId', id)) if (b.dressCode !== d.code) await db.edit('bookings', b.id, (x) => (x ? { ...x, dressCode: d.code } : undefined));
-  await db.setMeta('siteDirty', true);
+  // على السحابة السيرفر بيغيّر الكود في الحجوزات بنفسه: التعديل من هنا بس للي معاها تعديل الحجوزات
+  if (ch.code && (can('booking.edit') || !(await db.meta('cloud', null))?.shopId)) for (const b of await db.byIndex('bookings', 'dressId', id)) if (b.dressCode !== d.code) await db.edit('bookings', b.id, (x) => (x ? { ...x, dressCode: d.code } : undefined));
+  await markDirty();
   await log('dress', id, `تعديل فستان ${d.code}`);
   return d;
 }
@@ -172,9 +189,10 @@ export async function deleteDress(d) {
   must('dress.delete');
   const active = (await db.byIndex('bookings', 'dressId', d.id)).filter((b) => b.status === 'reserved' || b.status === 'out');
   if (active.length) throw new Error(`الفستان ده عليه ${active.length} حجز شغال. الغيه أو خلّصيه الأول.`);
-  for (const p of await db.byIndex('photos', 'dressId', d.id)) await db.del('photos', p.id);
+  // الفستان الأول: لو السيرفر رفض (اتحجز من جهاز تاني) الصور بترجع معاه (cloud.js)
   await db.del('dresses', d.id);
-  await db.setMeta('siteDirty', true);
+  for (const p of await db.byIndex('photos', 'dressId', d.id)) await db.del('photos', p.id);
+  await markDirty();
   await log('dress', d.id, `مسح فستان ${d.code}`);
 }
 
@@ -184,6 +202,9 @@ export async function log(kind, ref, text) {
 }
 
 // الأرقام العربي (٠-٩) والفارسي (۰-۹) بتبقى 0-9
+// كود متكتب والكيبورد عربي (قارئ الباركود بيكتب كده كمان): "ص-٠٠١" تبقى W-001
+const KEYS = Object.fromEntries([...'ضصثقفغعهخحشسيبلاتنمئءؤرىةو'].map((c, i) => [c, 'QWERTYUIOPASDFGHJKLZXCVNM,'[i]]));
+export const fromArabicKeys = (v) => latin(v).split('').map((c) => KEYS[c] || c).join('').toUpperCase();
 export const latin = (v) => String(v ?? '').replace(/[٠-٩]/g, (c) => c.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (c) => c.charCodeAt(0) - 0x6f0);
 // أي مبلغ مكتوب بإيد: ١٬٥٠٠ و 1,500 = 1500، و ٥٠٫٥ = 50.5. فاضي أو كلام = null
 export function num(v) {

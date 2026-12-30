@@ -440,7 +440,7 @@ async function detail(el, b0, q, navigate) {
     if (!can('booking.pay')) return [];
     const out = (k) => (k === 'refund' ? can('booking.cancel') && m.paid > 0 : can('booking.handover') && m.insHeld > 0);
     const back = ['ins_out', 'refund'].filter(out);
-    return b.status === 'cancelled' ? back : b.kind === 'sale' ? ['sale', ...back] : ['rent', 'ins_in', 'damage', ...back];
+    return b.status === 'cancelled' ? back : b.kind === 'sale' ? ['sale', ...back] : ['rent', 'ins_in', ...(m.debt > 0 ? ['damage'] : []), ...back];
   };
   async function paint() {
     const now = await db.get('bookings', b.id);
@@ -712,6 +712,7 @@ async function detail(el, b0, q, navigate) {
   // ---------- دفعة ----------
   // '' = تمام، أو سبب الرفض
   const payLimit = (k, a, m) => (k === 'ins_out' && a > Math.max(0, m.insHeld) ? `التأمين اللي معانا ${money(Math.max(0, m.insHeld), s.currency)} بس`
+    : k === 'damage' && a > m.debt ? (m.debt ? `التعويض اللي عليها ${money(m.debt, s.currency)} بس` : 'مفيش عليها تعويض')
     : k === 'refund' && a > m.paid ? `العميلة دافعة ${money(m.paid, s.currency)} بس`
     : (k === 'rent' || k === 'sale') && a > m.due ? `الباقي ${money(m.due, s.currency)} بس. لو السعر اتغير عدّلي الحجز الأول` : '');
   async function doPay(kindDefault) {
@@ -739,6 +740,7 @@ async function detail(el, b0, q, navigate) {
       $('[data-no]', box).onclick = () => done(null);
     });
     if (!r) return;
+    if (r.kind === 'ins_in' && r.amount > m.insMissing && !(await confirmBox(`تأمين ${money(r.amount, s.currency)}؟`, m.insMissing ? `المطلوب ${money(m.insMissing, s.currency)} بس. راجعي الرقم.` : `التأمين المطلوب معانا خلاص (${money(m.insHeld, s.currency)}). ده زيادة عليه.`, { ok: 'أيوه، صح' }))) return;
     // فلوس رجعت لها والحجز لسه شغال: لو ده خصم، السعر نفسه لازم يقل، وإلا البرنامج هيحسبها باقي عليها
     const more = r.kind === 'refund' && b.status !== 'cancelled' ? Math.max(0, m.total - (m.paid - r.amount)) - m.due : 0;
     let cut = false;

@@ -6,6 +6,7 @@ import { loadCtx, dressThumb } from '../bookui.js';
 import { settings } from '../store.js';
 import { sendWA } from '../wa.js';
 import { can, user } from '../auth.js';
+import { markReq } from '../auto.js';
 import { rel, fmt, addDays, today } from '../dates.js';
 
 export const title = 'طلبات الموقع';
@@ -38,7 +39,7 @@ export async function render(el) {
   const close = async (id, status) => { const r = await db.get('requests', id); await db.put('requests', { ...r, status, doneAt: Date.now(), by: user()?.name || 'الأدمن' }); };
   el.addEventListener('click', async (e) => {
     const c = e.target.closest('[data-chat]'), n = e.target.closest('[data-nope]'), h = e.target.closest('[data-hide]');
-    if (c) { const r = await db.get('requests', c.dataset.chat); await sendWA(r.phone, await fillRequest('reqGot', r), r.name); }
+    if (c) { const r = await db.get('requests', c.dataset.chat); if (await sendWA(r.phone, await fillRequest('reqGot', r), r.name)) await markReq(r); }
     if (n) { const r = await db.get('requests', n.dataset.nope); if (await sendWA(r.phone, await fillRequest('reqNo', r), r.name)) { await close(r.id, 'no'); toast('اتسجل الاعتذار'); } }
     if (h) { await close(h.dataset.hide, 'hidden'); toast('اتشال من الجديد'); }
   });

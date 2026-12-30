@@ -4,10 +4,10 @@
 // - بيشتغل من أي جهاز داخل عليه حد معاه "تعديل الموقع" ومفتاح GitHub مفتوح. جهازين مع بعض؟ التاني بيلاقي الموقع محدّث ومابيعملش حاجة.
 // - لو المحل على السحابة: مابينشرش غير والبيانات متزامنة، عشان جهاز قديم مايفضّيش يوم محجوز.
 import { db, onChange } from './db.js';
-import { settings } from './store.js';
+import { settings, markDirty } from './store.js';
 import { toast } from './ui.js';
 import { getGithub, enabled, user, can, onAuth } from './auth.js';
-import { connected, cloudState, onCloud } from './cloud.js';
+import { connected, pulledLately, onCloud, PUB_HOLD } from './cloud.js';
 import { publish, publishDays, daysOf } from './publish.js';
 import { today } from './dates.js';
 
@@ -25,15 +25,16 @@ const set = (o) => { state = { ...state, ...o }; subs.forEach((f) => f(state)); 
 
 let first = 0, due = 0, next = 0, fails = 0, busy = false;
 export function pubKick(ms = QUIET) { const now = Date.now(); first ||= now; due = Math.min(now + ms, first + LONGEST); }
-const fresh = () => !connected() || (cloudState().phase === 'synced' && Date.now() - (cloudState().last || 0) < 10 * 60e3);
+const fresh = () => !connected() || pulledLately();
 
 // بترجع اللي حصل: '' = مفيش حاجة مطلوبة، 'wait' = يستنى، 'done' = راجع أو نشر
 export async function pubNow() {
   const s = await settings(), p = s.pub;
   if (!p.days && !p.all) { set({ st: 'off', err: '' }); return ''; }
   if ((enabled() && !user()) || !can('site.edit')) return 'wait';
+  if (localStorage.getItem(PUB_HOLD)) { set({ st: 'hold', err: '' }); return ''; }
   if (!(await db.meta('publishedAt', null))) { set({ st: 'never', err: '' }); return ''; }
-  if (!navigator.onLine || !fresh()) return 'wait';
+  if (!navigator.onLine || !fresh()) { set({ st: 'wait', err: '' }); return 'wait'; }
   const full = p.all && await db.meta('siteDirty', false);
   const list = full ? null : await daysOf(s), sig = full ? '' : `${today()}|${JSON.stringify(list)}`;
   if (!full && read().sig === sig) { set({ st: 'ok', err: '', at: read().at || 0 }); return 'done'; }
@@ -43,7 +44,7 @@ export async function pubNow() {
   const r = full ? await publish(gh) : await publishDays(gh, list);
   if (r.changed !== false) next = Date.now() + GAP; // بعد نشرة فعلية بس
   // فستان ظاهر في البرنامج ومش على الموقع خالص (زي تالف اتصلّح): محتاج صوره وكلامه، يعني نشر كامل
-  if (r?.missing && !(await db.meta('siteDirty', false))) await db.setMeta('siteDirty', true);
+  if (r?.missing && !(await db.meta('siteDirty', false))) await markDirty();
   const at = r?.changed === false ? read().at || 0 : Date.now();
   write({ sig: full ? `${today()}|${JSON.stringify(await daysOf(s))}` : sig, at });
   set({ st: 'ok', err: '', at }); return 'done';
@@ -82,6 +83,8 @@ export function pubLine(s, x = state) {
     never: ['info', 'محتاج أول نشر بإيدك من صفحة الموقع، وبعدها هيكمّل لوحده.'],
     nokey: ['info', 'محتاج تربطي البرنامج بـ GitHub مرة واحدة من صفحة الموقع ← النشر.'],
     locked: ['info', 'مستني مفتاح النشر يتفتح. هيتفتح مع أول دخول بالباسورد أو الرقم السري.'],
+    hold: ['bad', 'واقف: الجهاز ده اتفصل عن السحابة أو رجعت عليه نسخة قديمة. راجعي الحجوزات، ودوسي "انشري دلوقتي" من صفحة الموقع عشان يكمّل.'],
+    wait: ['info', 'مستني النت أو المزامنة تخلص، وهيحدّث الموقع لوحده.'],
     busy: ['info', 'بيحدّث الموقع دلوقتي…'],
     retry: ['info', `النشر ماكملش، وهيجرب تاني لوحده. ${x.err}`],
     bad: ['bad', `الموقع مابيتحدّثش: ${x.err}`],

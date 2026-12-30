@@ -20,16 +20,27 @@ async function purge(ids) {
   }
   db.changed('dresses');
 }
-// اللي فضل من مرة قبل كده
-export async function finishTrash() { if (can('dress.delete') && trashed().size) await purge([...trashed()]); }
+// اللي فضل من مرة قبل كده. اللي لسه في مهلة "رجّعي" (شباك تاني، أو دخول بعد قفل) بيستنى مهلته
+const AT = 'dc.trashAt';
+const times = () => { try { return JSON.parse(localStorage.getItem(AT)) || {}; } catch { return {}; } };
+export async function finishTrash() {
+  if (!can('dress.delete') || !trashed().size) return;
+  const t = times(), old = [...trashed()].filter((id) => !(Date.now() - (t[id] || 0) < WAIT + 1500));
+  if (old.length) await purge(old);
+  if (trashed().size) setTimeout(() => finishTrash().catch(() => {}), WAIT + 2000);
+}
 
 function drop(list, text, onChange) {
   const ids = list.map((d) => d.id);
+  localStorage.setItem(AT, JSON.stringify(Object.fromEntries(ids.map((id) => [id, Date.now()]))));
   ids.forEach((id) => setTrashed(id, true));
   db.changed('dresses');
   onChange?.();
   const t = setTimeout(() => purge(ids), WAIT);
-  toast(text, 'ok', WAIT, { label: 'رجّعي', run: () => { clearTimeout(t); ids.forEach((id) => setTrashed(id, false)); db.changed('dresses'); onChange?.(); toast(list.length > 1 ? 'الفساتين رجعت' : 'الفستان رجع'); } });
+  toast(text, 'ok', WAIT, { label: 'رجّعي', run: async () => {
+    clearTimeout(t); const gone = (await Promise.all(ids.map((id) => db.get('dresses', id)))).filter((x) => !x).length;
+    if (gone) { db.changed('dresses'); toast('الفستان اتمسح خلاص', 'bad'); return; }
+    ids.forEach((id) => setTrashed(id, false)); db.changed('dresses'); onChange?.(); toast(list.length > 1 ? 'الفساتين رجعت' : 'الفستان رجع'); } });
 }
 
 export async function removeDress(d, onChange) {

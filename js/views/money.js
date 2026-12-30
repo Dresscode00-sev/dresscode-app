@@ -48,7 +48,7 @@ export async function render(el) {
 
   const who = (p) => {
     const b = p.bookingId && L.bookings.get(p.bookingId);
-    const c = L.customers.get(p.customerId || b?.customerId);
+    const c = L.customers.get(b?.customerId || p.customerId);
     if (b) return `<a href="#/booking/${b.id}">حجز ${b.no} · ${esc(b.dressCode)}</a>${c ? ` · <a href="#/customer/${c.id}">${esc(c.name)}</a>` : ''}`;
     if (p.dressId) return `<a href="#/dress/${esc(p.dressId)}">${esc(p.dressCode)}</a>${p.note ? ` · ${esc(p.note)}` : ''}`;
     return esc([p.category, p.note].filter(Boolean).join(' · ') || '');
@@ -237,7 +237,7 @@ export async function render(el) {
   // ---------- عدّ الدرج ----------
   $('#box', el)?.addEventListener('click', async () => {
     await load(); // آخر حركات، حتى لو لسه نازلة من جهاز تاني
-    const B = balances(L.pays, s.methods);
+    let B = balances(L.pays, s.methods);
     const r = await modal(`
       <h3 class="modal__t">${icon('cash')}عدّي الدرج</h3>
       <p class="modal__p">${full ? 'عدّي الفلوس اللي في إيدك واكتبيها، والبرنامج هيقولك لو في فرق عن المتسجل.' : 'عدّي الفلوس اللي في إيدك واكتبيها. صاحبة المحل هي اللي بتراجع الفرق.'}</p>
@@ -261,7 +261,11 @@ export async function render(el) {
       upd();
       box.addEventListener('input', upd); box.addEventListener('change', upd);
       $('[data-no]', box).onclick = () => done(null);
-      $('[data-ok]', box).onclick = async () => { const v = upd(); if (v.counted == null) { $('#cc', box).focus(); return; } if (busy) return; busy = true; try { done(await saveCount({ ...v, note: $('#cn', box).value.trim() })); } catch (err) { busy = false; toast(err.message, 'bad'); } };
+      $('[data-ok]', box).onclick = async () => {
+        if (upd().counted == null) { $('#cc', box).focus(); return; } if (busy) return; busy = true;
+        // العدّ بياخد وقت: لو دفعة اتسجلت في النص، المفروض يتحسب من جديد
+        await load(); B = balances(L.pays, s.methods); const v = upd();
+        try { done(await saveCount({ ...v, note: $('#cn', box).value.trim() })); } catch (err) { busy = false; toast(err.message, 'bad'); } };
     });
     if (r) { counts = await drawerCounts(); still(paint); toast(!full ? 'اتسجل العدّ' : r.diff ? `اتسجل العدّ: ${r.diff < 0 ? 'ناقص' : 'زيادة'} ${m(Math.abs(r.diff))}` : 'الدرج مظبوط ✓', r.diff && full ? 'info' : 'ok', 3500); }
   });

@@ -168,8 +168,17 @@ export async function render(el) {
   const save = async (fn) => { const now = await settings(); fn(now); await saveSettings(now); Object.assign(s, await settings()); };
   const saveWeb = async (fn) => { const now = await site(); fn(now); await saveSite(now); Object.assign(web, now); };
   const setCur = async (v) => { await save((x) => { x.currency = v; }); v = s.currency; $('#cur-p', el).textContent = money(1500, v); toast('العملة اتغيرت'); };
+  // الكلام الطويل بيتحفظ وإنتي بتكتبي: لو الصفحة اتقفلت أو البرنامج اتقفل من غير ما تخرجي من الخانة مايضيعش
+  let typing = null, typeT = null;
+  const flush = async () => { clearTimeout(typeT); const f = typing; typing = null; if (f) await f(); };
+  el.addEventListener('input', (e) => {
+    const t = e.target, k = t.dataset.tpl; if (t.id !== 'terms' && !k) return;
+    const v = t.value; typing = () => save((x) => { if (k) x.templates[k] = v; else x.receiptTerms = v; });
+    clearTimeout(typeT); typeT = setTimeout(flush, 700);
+  });
   el.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.id === 'terms' || t.dataset.tpl) { clearTimeout(typeT); typing = null; }
     if (t.id === 'p-start') { P.set({ start: t.value }); toast('اتحفظ'); return; }
     if (t.id === 'p-motion') { P.set({ motion: t.checked }); return; }
     if (t.id === 'd-lock') { try { await setAutoLock(t.value); toast('اتحفظ'); } catch (ex) { toast(ex.message, 'bad'); } return; }
@@ -213,5 +222,5 @@ export async function render(el) {
     if (b.dataset.zdel) { const z = s.sizes[b.dataset.zdel]; const n = used.filter((d) => d.sizes?.includes(z)).length; if (n && !(await confirmBox(`تمسحي مقاس ${z}؟`, `في ${n} فستان عليهم المقاس ده. هيفضل مكتوب عليهم، بس مش هيظهر في الاختيارات وانتي بتضيفي فستان جديد.`, { ok: 'امسحي' }))) return; await save((x) => { x.sizes = x.sizes.filter((y) => y !== z); }); paint(); }
     if (b.id === 'z-add') { const v = $('#z-new', el).value.trim(); if (v && !s.sizes.includes(v)) { await save((x) => { x.sizes = sortSizes([...new Set([...x.sizes, v])]); }); paint(); toast(`اتضاف مقاس ${v}`); } }
   });
-  return () => offWa();
+  return () => { flush(); offWa(); };
 }

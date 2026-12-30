@@ -8,7 +8,14 @@ import { celebrate } from '../motion.js';
 import { setLeave } from '../leave.js';
 
 export const title = 'فساتين كتير بصورهم';
-export const parseSizes = (v, known = []) => sortSizes([...new Set(latin(v).split(/[\s,،/+-]+/).filter(Boolean).map((x) => known.find((k) => k.toLowerCase() === x.toLowerCase()) || x.toUpperCase()))]);
+// "فري سايز" مقاس واحد مش اتنين: الأسامي اللي فيها مسافة بتتلقط الأول
+const MULTI = ['فري سايز', 'فرى سايز', 'Free Size'];
+export function parseSizes(v, known = []) {
+  let t = latin(v); const got = [];
+  for (const k of [...known.filter((x) => /\s/.test(x)), ...MULTI].sort((a, b) => b.length - a.length)) { const i = t.toLowerCase().indexOf(k.toLowerCase()); if (i >= 0) { got.push(k); t = t.slice(0, i) + ' ' + t.slice(i + k.length); } }
+  return sortSizes([...new Set([...got, ...words(t, known)])]);
+}
+const words = (v, known) => ([...new Set(String(v).split(/[\s,،/+-]+/).filter(Boolean).map((x) => known.find((k) => k.toLowerCase() === x.toLowerCase()) || x.toUpperCase()))]);
 // صورة صغيرة للعرض بس: 50 صورة موبايل بحجمها الكامل بتوقّف الجهاز
 async function mini(file) {
   const b = await createImageBitmap(file, { resizeWidth: 260, resizeQuality: 'medium' });

@@ -1,7 +1,7 @@
 import { labelsModal } from '../qr.js';
 import { feat } from '../store.js';
 import { esc, icon, stagger, toast, modal, still, $, $$ } from '../ui.js';
-import { dresses, STATUSES, statusOf, settings, saveDress, money, norm } from '../store.js';
+import { dresses, STATUSES, statusOf, settings, patchDress, money, norm } from '../store.js';
 import { db, onChange } from '../db.js';
 import { thumb } from '../images.js';
 import { can } from '../auth.js';
@@ -102,7 +102,12 @@ export async function render(el) {
     if (r === 'open') location.hash = `#/dress/${d.id}`;
     if (r === 'qr') { setTimeout(() => labelsModal([d.id]), 220); return; }
     if (r === 'del') await removeDress(d);
-    if (r.startsWith('st:') && r.slice(3) !== d.status) { d.status = r.slice(3); await saveDress(d); toast(`${d.code}: ${statusOf(d.status).label}`); }
+    if (r.startsWith('st:') && r.slice(3) !== d.status) {
+      const st = r.slice(3), now = await db.get('dresses', d.id); // القايمة ممكن تكون مفتوحة من بدري
+      if (!now) toast('الفستان ده اتمسح من جهاز تاني', 'bad');
+      else if (['booked', 'out', 'sold'].includes(now.status) && now.status !== d.status) toast(`${now.code} بقى "${statusOf(now.status).label}" من جهاز تاني`, 'bad', 4000);
+      else { await patchDress(d.id, { status: st, autoStatus: false }); toast(`${d.code}: ${statusOf(st).label}`); }
+    }
   }
 
   chips(); grid(); stagger(el);

@@ -2,7 +2,7 @@
 // شغال بكاميرا الموبايل، أو بقارئ باركود USB على الكمبيوتر، أو بكتابة الكود.
 import { esc, icon, $, toast } from '../ui.js';
 import { db } from '../db.js';
-import { dresses, statusOf, saveDress, trashed } from '../store.js';
+import { dresses, statusOf, patchDress, trashed } from '../store.js';
 import { allBookings, isActive } from '../bookings.js';
 import { loadCtx, dressThumb } from '../bookui.js';
 import { readCode } from '../qr.js';
@@ -20,8 +20,10 @@ export async function render(el) {
   const msg = (t) => { const p = $('#sc-m', el); p.textContent = t; p.hidden = !t; };
 
   async function show(text) {
-    const q = readCode(text), all = await dresses();
-    const d = all.find((x) => (q.id ? x.id === q.id : x.code.toUpperCase() === q.code) && !trashed().has(x.id));
+    const q = readCode(text);
+    if (q.kb) { toast('الكيبورد عربي. حوّليه إنجليزي وصوّري الكود تاني', 'bad', 4500); return false; }
+    const all = await dresses();
+    const d = all.find((x) => (q.id ? x.id === q.id : x.code.toUpperCase() === q.code || x.code.toUpperCase() === q.alt) && !trashed().has(x.id));
     if (!d) { toast(q.id ? 'الكود ده لفستان مش موجود هنا' : `مفيش فستان بكود ${q.code}`, 'bad'); return false; }
     sound('joy'); navigator.vibrate?.(60); cur = d.id;
     const [bs, ctx] = await Promise.all([allBookings(), loadCtx()]);
@@ -40,22 +42,27 @@ export async function render(el) {
     return true;
   }
   el.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-ready]')) { const d = await db.get('dresses', cur); if (d) { d.status = 'available'; d.autoStatus = false; await saveDress(d); toast(`${d.code} بقى متاح`); await show(d.code); } }
-    if (e.target.closest('#sc-again')) cam();
+    if (e.target.closest('[data-ready]')) {
+      const d = await db.get('dresses', cur);
+      if (d && ['cleaning', 'alteration'].includes(d.status)) { await patchDress(d.id, { status: 'available', autoStatus: false }); toast(`${d.code} بقى متاح`); } else if (d) toast(`${d.code} حالته اتغيرت: ${statusOf(d.status).label}`, 'info');
+      if (d) await show(d.code);
+    }
+    if (e.target.closest('#sc-again')) { $('#sc-v', el).classList.remove('is-off'); msg('بفتح الكاميرا…'); cam(); }
   });
   $('#sc-f', el).addEventListener('submit', async (e) => { e.preventDefault(); const i = $('#sc-i', el); if (i.value.trim() && await show(i.value)) i.value = ''; i.focus(); });
   if (matchMedia('(pointer: fine)').matches) $('#sc-i', el).focus(); // قارئ USB بيكتب ويدوس Enter لوحده
 
   const stop = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
   async function cam() {
-    const no = (t) => { stop(); $('#sc-v', el).classList.add('is-off'); msg(t); };
+    const no = (t) => { stop(); $('#sc-v', el).classList.add('is-off'); msg(t); const b = document.createElement('button'); b.type = 'button'; b.id = 'sc-again'; b.className = 'btn btn--ghost btn--sm'; b.style.color = 'inherit'; b.textContent = 'جربي الكاميرا تاني'; if (navigator.mediaDevices?.getUserMedia) $('#sc-m', el).append(document.createElement('br'), b); };
     if (!navigator.mediaDevices?.getUserMedia) return no('مفيش كاميرا هنا. اكتبي الكود تحت.');
     try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false }); }
     catch (e) { return no(e.name === 'NotAllowedError' ? 'الكاميرا مقفولة. اسمحي بيها من إعدادات الموبايل، أو اكتبي الكود تحت.' : 'مفيش كاميرا هنا. اكتبي الكود تحت.'); }
     if (dead) return stop();
     const v = $('#sc-vid', el); v.srcObject = stream; await v.play().catch(() => {}); msg('');
     let det = null; try { if ((await self.BarcodeDetector?.getSupportedFormats?.())?.includes('qr_code')) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch { /* */ }
-    const read = det ? null : await jsqr();
+    let read = null;
+    if (!det) try { read = await jsqr(); if (!read) throw 0; } catch { return no('مقدرتش أشغّل قارئ الكود. اتأكدي من النت، أو اكتبي الكود تحت.'); }
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     const tick = async () => {
       if (dead || !stream) return;
@@ -75,4 +82,4 @@ export async function render(el) {
   cam();
   return () => { dead = true; stop(); };
 }
-const jsqr = () => (self.jsQR ? self.jsQR : new Promise((ok, no) => { const s = document.createElement('script'); s.src = new URL('../vendor/jsqr.js', import.meta.url).href; s.onload = () => ok(self.jsQR); s.onerror = no; document.head.append(s); }));
+const jsqr = () => (self.jsQR ? self.jsQR : new Promise((ok, no) => { const s = document.createElement('script'); s.src = new URL('../vendor/jsqr.js', import.meta.url).href; s.onload = () => ok(self.jsQR); s.onerror = () => { s.remove(); no(new Error('jsqr')); }; document.head.append(s); }));

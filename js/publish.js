@@ -6,7 +6,7 @@ import { photosOf, asBlob } from './images.js';
 import { isActive, blockStart, blockEnd } from './bookings.js';
 import { today, addDays } from './dates.js';
 import { must } from './auth.js';
-import { cloudInfo, PROJECT } from './cloud.js';
+import { cloudInfo, PROJECT, PUB_HOLD } from './cloud.js';
 
 const enc = new TextEncoder();
 async function hash(blob) {
@@ -81,7 +81,7 @@ export async function build() {
       booked: await bookedRanges(d.id, S), photos, art: d.art || null,
     });
   }
-  files.push({ path: 'data/dresses.json', blob: textBlob({ note: 'الملف ده بيتعمل من البرنامج. الحجوزات تواريخ بس من غير بيانات عملاء.', updated: new Date().toISOString(), dresses: out }) });
+  files.push({ path: 'data/dresses.json', blob: textBlob({ note: 'الملف ده بيتعمل من البرنامج. الحجوزات تواريخ بس من غير بيانات عملاء.', updated: new Date().toISOString(), ...(myShop() ? { shop: myShop() } : {}), dresses: out }) });
 
   // صورة الإطار اللي في آخر الموقع: الموقع بياخد مساراتها بدل الرقم اللي جوه البرنامج
   const pub = structuredClone(s);
@@ -108,12 +108,26 @@ export async function build() {
 }
 
 async function gh(cfg, path, opt = {}) {
+  if (!cfg.owner || !cfg.repo) throw new Error('اكتبي حساب ومستودع موقع المحل في إعدادات الربط');
+  // نت واقف: من غير مهلة النشر كان بيفضل "بيحدّث" على طول. (مش AbortSignal.timeout: مش موجودة في الآيفون القديم)
+  const stop = new AbortController(), clock = setTimeout(() => stop.abort(), path === '/git/blobs' ? 180e3 : 45e3);
+  try { return await ask(cfg, path, opt, stop.signal); }
+  catch (e) { throw stop.signal.aborted ? new Error('النت ضعيف وGitHub مردش. جربي تاني') : e instanceof TypeError ? new Error('مفيش نت') : e; }
+  finally { clearTimeout(clock); }
+}
+async function ask(cfg, path, opt, signal) {
   const r = await fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}${path}`, {
-    cache: 'no-store', // من غيره المتصفح ممكن يرجّع آخر حالة للمستودع من دقيقة فاتت
+    signal, cache: 'no-store', // من غيره المتصفح ممكن يرجّع آخر حالة للمستودع من دقيقة فاتت
     ...opt,
     headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${cfg.token}`, 'X-GitHub-Api-Version': '2022-11-28', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) },
   });
   if (!r.ok) {
+    // GitHub له حد في الساعة: ده مش عيب في المفتاح
+    const why = r.status === 403 || r.status === 429 ? await r.json().then((x) => x.message || '', () => '') : '';
+    if (r.status === 429 || r.headers.get('x-ratelimit-remaining') === '0' || r.headers.get('retry-after') || /rate limit|abuse/i.test(why)) {
+      const s = Number(r.headers.get('retry-after')) || Math.max(60, (Number(r.headers.get('x-ratelimit-reset')) || 0) - Date.now() / 1000);
+      throw Object.assign(new Error(`GitHub وصل لحد الرفع. جربي بعد ${Math.max(1, Math.ceil(Math.min(s, 3600) / 60))} دقيقة، واللي اترفع محفوظ وهيكمّل من مكانه`), { limit: true });
+    }
     const msg = r.status === 401 ? 'المفتاح غلط أو انتهى. اعملي مفتاح جديد.' : r.status === 403 || r.status === 404 ? 'المفتاح مش معاه صلاحية على المستودع ده (لازم Contents: Read and write).' : `GitHub رجّع خطأ ${r.status}`;
     throw new Error(msg);
   }
@@ -151,11 +165,22 @@ export function mergeDays(live, list, t = today()) {
   });
   return { rows, changed, missing: list.filter((d) => d.show && !d.off && !seen.has(d.id)).length };
 }
+// موقع محل تاني؟ (مستودع غلط، أو جهاز كان مربوط بمحل واتربط بغيره)
+const myShop = () => cloudInfo()?.shopId || '';
+const notMine = (live) => !!live?.shop && live.shop !== myShop();
+const OTHER = 'المستودع ده عليه موقع محل تاني. راجعي إعدادات الربط في صفحة الموقع';
+async function liveFile(cfg, at) {
+  const f = await gh(cfg, `/contents/data/dresses.json?ref=${at}`);
+  const raw = f.content || (f.sha ? (await gh(cfg, `/git/blobs/${f.sha}`)).content : ''); // أكبر من 1 ميجا: بييجي من هنا
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(raw.replace(/\s/g, '')), (c) => c.charCodeAt(0))));
+}
 export const publishDays = (cfg, list) => inLine(async () => {
   must('site.edit');
   const branch = cfg.branch || 'main', ref = await gh(cfg, `/git/ref/heads/${branch}`), at = ref.object.sha;
-  const f = await gh(cfg, `/contents/data/dresses.json?ref=${at}`);
-  const live = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g, '')), (c) => c.charCodeAt(0))));
+  const live = await liveFile(cfg, at);
+  if (notMine(live)) throw new Error(OTHER);
+  // محلات من غير سحابة مالهاش رقم: لو ولا فستان على الموقع معروف هنا، يبقى الموقع ده مش بتاعنا
+  if (live.dresses?.filter((x) => x.id && x.visible !== false).length > 2 && !live.dresses.some((x) => list.some((y) => y.id === x.id || y.code === x.code && !x.id))) throw new Error(OTHER);
   if (!Array.isArray(live.dresses)) throw new Error('ملف الفساتين على الموقع مش مفهوم. انشري مرة بإيدك');
   const { rows, changed, missing } = mergeDays(live.dresses, list);
   if (!changed) return { changed, missing };
@@ -169,9 +194,12 @@ export const publishDays = (cfg, list) => inLine(async () => {
 export const publish = (cfg, onStep = () => {}) => inLine(() => publishAll(cfg, onStep));
 async function publishAll(cfg, onStep) {
   must('site.edit');
-  // قبل التجهيز: أي تعديل يحصل واحنا بننشر بيفضل متعلّم إنه لسه متنشرش
-  await db.setMeta('siteDirty', false);
-  try { return await send(cfg, onStep); } catch (e) { await db.setMeta('siteDirty', true); throw e; }
+  // العلامة بتتشال بعد النشر، ولو ماتغيرتش بس: تعديل حصل واحنا بننشر، أو البرنامج اتقفل في النص، بيفضل متعلّم
+  const mark = await db.meta('siteDirty', false);
+  const r = await send(cfg, onStep);
+  await db.edit('meta', 'siteDirty', (cur) => ((cur?.value ?? false) === mark ? { key: 'siteDirty', value: false } : undefined));
+  localStorage.removeItem(PUB_HOLD);
+  return r;
 }
 async function send(cfg, onStep) {
   onStep('بجهّز الملفات');
@@ -179,24 +207,37 @@ async function send(cfg, onStep) {
   const branch = cfg.branch || 'main';
   onStep('بكلّم GitHub');
   const ref = await gh(cfg, `/git/ref/heads/${branch}`);
+  if (!cfg.force) { const live = await liveFile(cfg, ref.object.sha).catch((e) => { if (e.limit) throw e; return null; }); if (notMine(live)) throw Object.assign(new Error(OTHER), { other: true }); }
   const base = await gh(cfg, `/git/commits/${ref.object.sha}`);
+  let head = ref.object.sha, root = base.tree.sha;
+  const commit = async (tree, message) => {
+    const t = await gh(cfg, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: root, tree }) });
+    const c = await gh(cfg, '/git/commits', { method: 'POST', body: JSON.stringify({ message, tree: t.sha, parents: [head] }) });
+    await gh(cfg, `/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: c.sha }) });
+    head = c.sha; root = t.sha;
+  };
   // الصور الموجودة فعلاً في المستودع ده (مش قايمة محفوظة: المستودع ممكن يتغير أو صورة تتمسح منه)
   const have = await gh(cfg, `/git/trees/${base.tree.sha}?recursive=1`).catch(() => null);
   const uploaded = new Set((have?.tree || []).filter((x) => x.type === 'blob').map((x) => x.path));
-  const tree = [];
-  const todo = files.filter((f) => !f.image || !uploaded.has(f.path));
+  let tree = [];
+  // نفس الصورة على فستانين: مرة واحدة. والصور الأول، والبيانات آخر حاجة
+  const seen = new Set(), todo = files.filter((f) => (!f.image || !uploaded.has(f.path)) && !seen.has(f.path) && seen.add(f.path)).sort((a, b) => !!b.image - !!a.image);
   let i = 0;
   for (const f of todo) {
     onStep(f.image ? `برفع صورة ${++i} من ${todo.filter((x) => x.image).length}` : 'برفع بيانات الموقع');
-    const blob = await gh(cfg, '/git/blobs', { method: 'POST', body: JSON.stringify({ content: await b64(f.blob), encoding: 'base64' }) });
+    let blob;
+    try { blob = await gh(cfg, '/git/blobs', { method: 'POST', body: JSON.stringify({ content: await b64(f.blob), encoding: 'base64' }) }); }
+    catch (e) { if (tree.some((x) => x.path.startsWith('assets/'))) await commit(tree.filter((x) => x.path.startsWith('assets/')), 'صور من البرنامج').catch(() => {}); throw e; }
     tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+    // كل 60 صورة بتتحفظ: لو النشر وقف في النص بيكمّل من مكانه مش من الأول
+    if (f.image && tree.length >= 60) { await commit(tree, `صور من البرنامج (${i})`); tree = []; }
   }
+  // صور فساتين اتمسحت أو اتغيرت: مالهاش مكان على الموقع
+  if (have && !have.truncated) { const use = new Set(files.map((f) => f.path)); for (const p of uploaded) if (/^assets\/(dresses\/|site\/frame-)/.test(p) && !use.has(p)) tree.push({ path: p, mode: '100644', type: 'blob', sha: null }); }
   onStep('بحفظ التعديل');
-  const t = await gh(cfg, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: base.tree.sha, tree }) });
-  const commit = await gh(cfg, '/git/commits', { method: 'POST', body: JSON.stringify({ message: `تحديث الموقع من البرنامج: ${count} فستان`, tree: t.sha, parents: [ref.object.sha] }) });
-  await gh(cfg, `/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha }) });
+  await commit(tree, `تحديث الموقع من البرنامج: ${count} فستان`);
   await db.setMeta('publishedAt', Date.now());
-  return { count, images: todo.filter((f) => f.image).length, commit: commit.sha };
+  return { count, images: todo.filter((f) => f.image).length, commit: head };
 }
 
 // من غير مفتاح: تنزيل ملفات البيانات عشان ترفعيها بإيدك

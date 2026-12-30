@@ -10,7 +10,7 @@ import { settings, saveSettings, normalizePhone, validPhone } from './store.js';
 import { fillTemplate, fillRequest, summary, TEMPLATE_LABELS } from './bookings.js';
 import { AUTO_KINDS, dueToday, occurrences, coveredBy, needs } from './plan.js';
 import { isOpen } from './tasks.js';
-import { connected, cloudState, onCloud } from './cloud.js';
+import { connected, pulledLately, onCloud } from './cloud.js';
 import { enabled, user, can } from './auth.js';
 import { today, rel, iso } from './dates.js';
 import { waOn, canQueue, queueMsg, dropMsgs, waIds, waReady, onWaResult, onWa } from './wa.js';
@@ -19,6 +19,8 @@ import { DEV } from './dev.js';
 export const MST = { queued: ['مستنية', 'info'], sent: ['اتبعتت', 'ok'], manual: ['بعتيها بإيدك', 'ok'], failed: ['ماوصلتش', 'bad'], skipped: ['وقفتيها', 'mute'], cancelled: ['اتلغت', 'mute'] };
 // "expired" = ميعادها عدّى قبل ما تتبعت (الكمبيوتر كان مقفول): مسموح تتبعت تاني لو لسه ليها لازمة
 const HANDLED = new Set(['queued', 'sent', 'manual', 'failed', 'skipped']);
+// رسالة دخلت طابور كمبيوتر تاني من يوم فات وماتبعتتش (الجهاز اتقفل أو خرب): ماتوقفش الكمبيوتر اللي بيبعت دلوقتي
+const handled = (m, now) => !!m && HANDLED.has(m.st) && !(m.st === 'queued' && m.dev !== DEV && (m.key === 'confirm' ? now - m.at > 24 * 3600e3 : m.day < today()));
 export const isSender = (a) => a.on && a.dev === DEV;
 export const kindLabel = (k) => TEMPLATE_LABELS[k] || AUTO_KINDS.find((x) => x.k === k)?.label || k;
 
@@ -31,7 +33,7 @@ const mark = (s) => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePoi
 async function compose(x, D) {
   const phone = normalizePhone(x.c?.phone || x.r?.phone);
   const text = x.r ? await fillRequest(x.key, x.r) : await fillTemplate(x.key, x.b, x.c, await db.get('dresses', x.b.dressId), D.sum(x.b), x.task, x.inst);
-  return { phone, text, h: mark(phone + '|' + text) };
+  return { phone, text, h: mark([phone, x.after, x.until, text].join('|')) };
 }
 let pull = async () => {};
 
@@ -46,7 +48,7 @@ async function data() {
 // ---------- الدورة ----------
 let busy = false, again = false, timer = null;
 export const autoKick = (ms = 1500) => { clearTimeout(timer); timer = setTimeout(cycle, ms); };
-const fresh = () => !connected() || (cloudState().phase === 'synced' && Date.now() - (cloudState().last || 0) < 10 * 60e3);
+const fresh = () => !connected() || pulledLately();
 async function cycle() {
   if (busy) { again = true; return; }
   busy = true;
@@ -77,7 +79,7 @@ async function cycle() {
     let left = a.cap - [...D.msgs.values()].filter((m) => m.auto && m.day === today() && ['queued', 'sent', 'failed'].includes(m.st)).length;
     for (const x of still.values()) {
       if (left <= 0) break;
-      if (HANDLED.has(D.msgs.get(x.id)?.st) || gone[x.id]) continue;
+      if (handled(D.msgs.get(x.id), now) || gone[x.id]) continue;
       const { phone, text, h } = await compose(x, D), name = x.c?.name || x.r?.name || '';
       const rec = { id: x.id, key: x.key, b: x.b?.id || null, r: x.r?.id || null, name, auto: true };
       if (!validPhone(phone)) { await put({ ...rec, st: 'failed', err: 'رقم العميلة مش مظبوط' }); continue; }
@@ -119,6 +121,13 @@ export async function markSent(key, b, taskId) {
   if (m?.st === 'queued' && canQueue()) await dropMsgs([id]);
   const c = await db.get('customers', b.customerId);
   await put({ id, key, b: b.id, r: null, name: c?.name || '', auto: false, st: 'manual' });
+}
+
+// رد على طلب من الموقع اتبعت بإيدك: "وصلنا طلبك" مايتبعتش تاني لوحده
+export async function markReq(r) {
+  const id = `${r.id}|reqGot|x`, m = await db.get('msgs', id); if (m?.st === 'sent') return;
+  if (m?.st === 'queued' && canQueue()) await dropMsgs([id]);
+  await put({ id, key: 'reqGot', b: null, r: r.id, name: r.name || '', auto: false, st: 'manual' });
 }
 
 // ---------- الجاي: لكارت الحجز ولشاشة الرسايل ----------

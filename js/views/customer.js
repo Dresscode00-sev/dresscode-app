@@ -37,7 +37,9 @@ export async function render(el, params, { navigate }) {
       if (k.blob) { if (idView) urls[k.side] = urlFor(k.blob); continue; }
       if (idView && canOpenIds()) { try { urls[k.side] = URL.createObjectURL(await idCardBlob(k)); } catch { /* مفتاح قديم */ } }
     }
-    pays = (await db.byIndex('payments', 'customerId', c.id)).sort((a, b) => b.at - a.at);
+    // عن طريق الحجوزات: لو حجز اتنقل من عميلة لتانية، دفعاته بتروح معاه
+    const mine = await db.byIndex('bookings', 'customerId', c.id), loose = (await db.byIndex('payments', 'customerId', c.id)).filter((p) => !p.bookingId);
+    pays = [...loose, ...(await Promise.all(mine.map((b) => db.byIndex('payments', 'bookingId', b.id)))).flat()].sort((a, b) => b.at - a.at);
   }
 
   function paint() {

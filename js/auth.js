@@ -18,7 +18,7 @@
 // صاحبة المحل بتدخل بيوزر وباسورد (u.pw = true): نفس باسورد حساب السحابة هو اللي بيقفل مفتاحها،
 // فالدخول شغال من غير نت كمان. نسخة من الباسورد مقفولة بمفتاحها العام (u.apw) عشان كود الاسترجاع يقدر يغيّره على السيرفر.
 import { db, uid, onChange, setActor } from './db.js';
-import { useAccount, newAccount, connected, call, syncWait } from './cloud.js';
+import { useAccount, newAccount, connected, call, syncWait, account, isOff, accountOk } from './cloud.js';
 import { toEmail, toUser } from './remember.js';
 
 export const PERMS = [
@@ -137,7 +137,9 @@ let solo = null, soloIn = false;
 const subs = new Set();
 const fire = () => subs.forEach((f) => f(me));
 export const onAuth = (fn) => { subs.add(fn); return () => subs.delete(fn); };
-setActor(() => me?.id || null);
+// البرنامج اتقفل وفيه حفظ لسه شغال (صور كتير مثلاً): بيتسجل باسم اللي بدأته، مش باسم اللي هتدخل بعدها
+let lastId = null;
+setActor(() => me?.id || (enabled() ? lastId : null));
 
 export const enabled = () => !!staff?.users?.length;
 export const user = () => me;
@@ -205,6 +207,8 @@ async function reloadStaff() {
 }
 onChange((name) => { if (name === 'meta-remote') reloading = (reloading || Promise.resolve()).then(reloadStaff).catch(() => {}); });
 
+export const settled = async () => { await reloading; };
+
 export async function initAuth() {
   await loadKept();
   staff = await db.meta('staff', null);
@@ -237,6 +241,7 @@ export function startIdle() {
 
 export function lock() {
   if (!me) return;
+  lastId = me.id;
   me = null; myPriv = null; idPriv = null; idOld = [];
   for (const k of Object.keys(scope)) delete scope[k];
   sessionStorage.removeItem(SK);
@@ -305,7 +310,13 @@ export async function login(id, pin) {
   await turn;
   const u = people().find((x) => x.id === id && x.active !== false);
   if (!u) throw new Error('الحساب ده مش موجود أو موقوف');
-  await enter(u, await checkPin(u, pin), `دخول: ${u.name}`);
+  const priv = await checkPin(u, pin);
+  // السيرفر رفض الحساب ده قبل كده على الجهاز ده: مابيفتحش غير لما السيرفر يقول إنه رجع
+  if (isOff(u) && u.role !== 'owner') {
+    const pw = u.cloud.sec ? dec.decode(await subtle.decrypt(OAEP, priv, unb64(u.cloud.sec))) : '';
+    if (!pw || !(await accountOk(u.cloud.email, pw, u.cloud.uid))) throw new Error('الحساب ده صاحبة المحل وقفته أو غيّرت رقمه. لو رجع شغال، ادخلي والنت شغال');
+  }
+  await enter(u, priv, `دخول: ${u.name}`);
 }
 async function enter(u, priv, text) {
   me = u;
@@ -506,6 +517,9 @@ export async function changeMyPin(oldPin, newPin) {
   if (me.role !== 'owner' && connected()) {
     // قايمة الموظفين صاحبة المحل بس اللي بتكتبها، فالسيرفر بيغيّر قفل الموظفة دي لوحدها. من غير كده الرقم القديم كان بيرجع
     if (!navigator.onLine) throw new Error('محتاجة نت عشان الرقم يتغير على كل الأجهزة');
+    // شباك تاني على الجهاز ممكن يكون داخل بحساب حد تاني: القفل كان هيتكتب عليه هو
+    await syncWait().catch(() => {});
+    if (account()?.staffId !== me.id) throw new Error('الجهاز لسه بيدخل بحسابك على السيرفر. جربي تاني بعد ثواني');
     await call(null, 'set_my_box', { p_box: box });
     await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === me.id); if (x) x.box = box; return r; });
     me.box = box;
@@ -631,7 +645,7 @@ async function rotate(sc) {
       await db.put('idcards', card);
     }
     // المفاتيح القديمة بتتشال جوه الخزنة الجديدة: جهاز كان من غير نت ممكن يكون لسه بيقفل بيها
-    const olds = [idPriv, ...idOld].filter(Boolean).slice(0, 12);
+    const olds = [idPriv, ...idOld].filter(Boolean).slice(0, 24);
     v.oldIds = await Promise.all(olds.map(async (key) => ({ id: uid(), priv: await lockBox(S, key) })));
     v.idPub = b64(await subtle.exportKey('spki', pair.publicKey));
     v.idPriv = await lockBox(S, pair.privateKey);
@@ -649,6 +663,39 @@ async function rotate(sc) {
   await db.setMeta('vault', v);
   scope[sc] = S;
 }
+
+// جهازين غيّروا المفاتيح في نفس الوقت: نسخة السيرفر هي اللي بتكسب كاملة، ومفاتيح الجهاز ده بتتشال جواها عشان الصور اللي اتقفلت بيها تفتح.
+// null = الخزنة مقفولة هنا، تستنى
+const sameJ = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export async function rebaseVault(server, mine, base) {
+  if (me?.role !== 'owner' || !myPriv) return null;
+  const v = structuredClone(server), take = (sc, ks) => { for (const k of ks) if (mine[k] === undefined) delete v[k]; else v[k] = mine[k]; v.keys = { ...v.keys }; if (mine.keys?.[sc]) v.keys[sc] = mine.keys[sc]; };
+  const open = async (sc) => { try { return await subtle.unwrapKey('raw', unb64(server.keys[sc][me.id]), myPriv, OAEP, AES, true, AES_USE); } catch { return null; } };
+  if (mine.idPub !== server.idPub) {
+    if (server.idPub === base.idPub) take('id', ['idPub', 'idPriv', 'oldIds']);
+    else if (mine.idPub !== base.idPub) {
+      const S = await open('id'); if (!S || !idPriv) return null;
+      const raw = async (k) => b64(await subtle.exportKey('pkcs8', k)), have = new Set([await raw(await openBox(S, server.idPriv))]);
+      for (const o of server.oldIds || []) try { have.add(await raw(await openBox(S, o.priv))); } catch { /* */ }
+      const add = []; for (const k of [idPriv, ...idOld]) { const r = await raw(k); if (!have.has(r)) { have.add(r); add.push({ id: uid(), priv: await lockBox(S, k) }); } }
+      v.oldIds = [...add, ...(server.oldIds || [])];
+    }
+  }
+  if (!sameJ(mine.gh, server.gh) && !sameJ(mine.gh, base.gh)) {
+    if (sameJ(server.gh, base.gh) && sameJ(server.keys?.gh, base.keys?.gh)) take('gh', ['gh']);
+    else if (!(await open('gh'))) take('gh', ['gh']); // المفتاح على السيرفر مابيفتحش هنا: اللي معانا شغال
+  }
+  return v;
+}
+// بعد الدمج: اللي معاهم نسخة من المفاتيح لازم يبقوا هم نفسهم اللي معاهم الصلاحية، وإلا المفاتيح بتتغير تاني
+export const fixVault = () => edit(async () => {
+  const v = await db.meta('vault'); if (!v) return;
+  for (const sc of Object.keys(SCOPES)) {
+    if (!scope[sc] || !v.keys?.[sc]) continue;
+    const has = Object.keys(v.keys[sc]).sort().join(), want = people().filter((u) => scopesOf(u).includes(sc)).map((u) => u.id).sort().join();
+    if (has !== want) await rotate(sc);
+  }
+});
 
 // ---------- صور البطاقة ----------
 async function idPubKey() {
@@ -687,7 +734,9 @@ async function sealLeftovers() {
 // ---------- مفتاح GitHub ----------
 const GH0 = { owner: 'Dresscode00-sev', repo: 'dresscode', branch: 'main', token: '' };
 export async function getGithub() {
-  const gh = { ...GH0, ...(await db.meta('github', {})) };
+  // المستودع الافتراضي لمحل كان مربوط من زمان بس. محل جديد بيكتب مستودعه: موقع محل تاني ماينفعش يبقى هو الافتراضي
+  const had = (await db.meta('vault', null))?.gh || await db.meta('publishedAt', null);
+  const gh = { ...GH0, ...(had ? {} : { owner: '', repo: '' }), ...(await db.meta('github', {})) };
   if (!enabled()) return gh;
   const v = await db.meta('vault');
   gh.token = '';

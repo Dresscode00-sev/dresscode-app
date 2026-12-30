@@ -1,5 +1,5 @@
-import { esc, icon, $, $$, toast, stagger, tabs, tabBar, askedTab } from '../ui.js';
-import { site, saveSite, normalizePhone, validPhone } from '../store.js';
+import { esc, icon, $, $$, toast, confirmBox, stagger, tabs, tabBar, askedTab } from '../ui.js';
+import { site, saveSite, siteUrl, normalizePhone, validPhone } from '../store.js';
 import { db } from '../db.js';
 import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
 import { processPhoto, urlFor } from '../images.js';
@@ -10,7 +10,6 @@ import { askPin } from '../lock.js';
 
 export const title = 'الموقع';
 
-const SITE_URL = 'https://dresscode00-sev.github.io/dresscode/';
 const LABELS = {
   'hero.kicker': 'الجملة الصغيرة فوق العنوان', 'hero.title': 'العنوان الكبير', 'hero.text': 'الكلام تحت العنوان', 'hero.search': 'زرار البحث',
   'dresses.kicker': 'فوق عنوان الفساتين', 'dresses.title': 'عنوان الفساتين', 'dresses.ask': 'زرار "اسألي على الفستان"', 'dresses.askOther': 'زرار "تاريخ تاني"', 'dresses.empty': 'لما مفيش فساتين',
@@ -26,20 +25,29 @@ const DAYS = ['السبت', 'الأحد', 'الاتنين', 'التلات', 'ا�
 export async function render(el) {
   const s = await site();
   s.devices ||= { mobile: { texts: {}, sections: {}, style: {} }, desktop: { texts: {}, sections: {}, style: {} } };
-  let dev = 'mobile';
+  let was = structuredClone(s), dev = 'mobile';
+  const SITE_URL = await siteUrl();
+  // اللي اتغير هنا بس بيتكتب، واللي اتغير من جهاز تاني والصفحة مفتوحة بيفضل
+  const keep = async () => {
+    const mine = structuredClone(s), now = await saveSite(mine, was);
+    for (const k of new Set([...Object.keys(now), ...Object.keys(s)])) if (JSON.stringify(s[k]) === JSON.stringify(mine[k])) { if (k in now) fill(s, k, now[k]); else delete s[k]; }
+    was = structuredClone(now);
+  };
+  // نفس الكائن بيفضل (الصفحة ماسكة فيه)، ومحتواه هو اللي بيتبدل
+  const fill = (o, k, v) => { if (o[k] && v && typeof o[k] === 'object' && typeof v === 'object' && !Array.isArray(v) && !Array.isArray(o[k])) { for (const x of Object.keys(o[k])) if (!(x in v)) delete o[k][x]; for (const x of Object.keys(v)) fill(o[k], x, v[x]); } else o[k] = structuredClone(v); };
   // مفتاح GitHub بيتحفظ متشفر لو الحماية متفعّلة
   let gh = await getGithub();
   let timer, offPub = null;
   const autosave = () => {
     clearTimeout(timer);
     $('#saved', el).innerHTML = '<span class="dirty-dot"></span>بحفظ…';
-    timer = setTimeout(async () => { await saveSite(s); $('#saved', el).innerHTML = `${icon('check')}اتحفظ على الجهاز، ${(await settings()).pub.all ? 'وهينزل لوحده' : 'لسه متنشرش'}`; paintPublish(); }, 500);
+    timer = setTimeout(async () => { await keep(); if (el.isConnected) $('#saved', el).innerHTML = `${icon('check')}اتحفظ على الجهاز، ${(await settings()).pub.all ? 'وهينزل لوحده' : 'لسه متنشرش'}`; if (el.isConnected) paintPublish(); }, 500);
   };
 
   el.innerHTML = `
   <div class="head">
     <div><h1>الموقع</h1><p>أي حاجة تعدّليها هنا بتتحفظ على طول، ${(await settings()).pub.all ? 'وبتنزل للزباين لوحدها بعد دقيقتين تقريباً' : `وبتظهر للزباين لما تدوسي "انشري".${(await settings()).pub.days ? ' الأيام المحجوزة بتنزل لوحدها' : ''}`}.</p></div>
-    <div class="head__acts"><a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a></div>
+    <div class="head__acts">${SITE_URL ? `<a class="btn btn--ghost" href="${SITE_URL}" target="_blank" rel="noopener">${icon('eye')}شوفي الموقع</a>` : ''}</div>
   </div>
   ${tabBar([['info', 'بيانات المحل', 'wa'], ['look', 'الشكل والكلام', 'phone'], ['offer', 'العروض', 'star'], ['pub', 'النشر', 'upload']])}
 
@@ -225,13 +233,13 @@ export async function render(el) {
         const rec = await processPhoto(file, 'site:visit', 0, (x) => { $('#vf-step', box).textContent = x + '…'; });
         await db.setMeta('visitPhoto', rec);
         s.brand.visitImage = { id: rec.id };
-        await saveSite(s); paintPublish(); paintFrame();
+        await keep(); paintPublish(); paintFrame();
         toast('الصورة اتحطت في الإطار');
       } catch { toast('مقدرتش أقرا الصورة دي، جربي صورة تانية', 'bad'); $('#vf-step', box).textContent = ''; }
     });
     $('#vf-del', box)?.addEventListener('click', async () => {
       s.brand.visitImage = null; await db.setMeta('visitPhoto', null);
-      await saveSite(s); paintPublish(); paintFrame(); toast('رجع الاسم مكان الصورة');
+      await keep(); paintPublish(); paintFrame(); toast('رجع الاسم مكان الصورة');
     });
     const live = () => { $('.vframe b', box).textContent = s.brand.name; $('.vframe small', box).textContent = s.brand.tagline; };
     $('#b-name', box).addEventListener('input', (e) => { s.brand.name = e.target.value.trim() || 'Dress Code'; live(); autosave(); });
@@ -261,9 +269,9 @@ export async function render(el) {
         <details><summary class="hint" style="cursor:pointer">إعدادات الربط</summary><div class="stack" style="gap:10px;margin-top:10px">${ghForm()}</div></details>`
       : `<div class="callout callout--dark"><span>${icon('info')}</span><div><b>محتاجين نربط البرنامج بالموقع مرة واحدة بس.</b>
           <ol class="steps">
-            <li>افتحي <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" style="color:var(--gold2)">صفحة المفاتيح في GitHub</a> وإنتي داخلة بحساب Dresscode00-sev.</li>
+            <li>افتحي <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" style="color:var(--gold2)">صفحة المفاتيح في GitHub</a> وإنتي داخلة بحساب ${esc(gh.owner || 'GitHub بتاع المحل')}.</li>
             <li>اكتبي أي اسم، واختاري مدة سنة.</li>
-            <li>في Repository access اختاري "Only select repositories" وبعدين dresscode.</li>
+            <li>في Repository access اختاري "Only select repositories" وبعدين ${esc(gh.repo || 'مستودع موقع المحل')}.</li>
             <li>في Permissions، افتحي Contents وخليها <b>Read and write</b>.</li>
             <li>دوسي Generate token وانسخي المفتاح وحطيه هنا.</li>
           </ol></div></div>${ghForm()}`}
@@ -278,7 +286,11 @@ export async function render(el) {
     $('#pub', box)?.addEventListener('click', async () => {
       const b = $('#pub', box); b.disabled = true;
       try {
-        const r = await publish(gh, (step) => { $('#pub-step', box).textContent = step + '…'; });
+        const step = (x) => { $('#pub-step', box).textContent = x + '…'; };
+        const r = await publish(gh, step).catch(async (e) => {
+          if (e.other && await confirmBox('المستودع ده عليه موقع محل تاني', `${gh.owner}/${gh.repo} منشور عليه فساتين محل تاني. لو كمّلتي هتتشال وتتبدل بفساتينك.`, { ok: 'أيوه، بدّليها' })) return publish({ ...gh, force: true }, step);
+          throw e;
+        });
         toast(`اتنشر ${r.count} فستان${r.images ? ` و${r.images} صورة` : ''}. الموقع بيتحدّث خلال دقيقة.`, 'ok', 5000);
         paintPublish();
       } catch (err) { toast(err.message || 'النشر موقف، جربي تاني', 'bad', 5000); b.disabled = false; $('#pub-step', box).textContent = ''; }

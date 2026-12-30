@@ -1,7 +1,7 @@
 // كود QR لكل فستان: ليبل بيتطبع ويتعلق عليه، وأي موبايل يصوّره يفتح صفحة الفستان.
 // جوه الكود لينك الفستان بس (رقم داخلي)، من غير سعر ولا اسم. اللي مش داخلة بحسابها بتشوف شاشة الدخول.
 import { esc, icon, $, $$, modal, toast } from './ui.js';
-import { dresses, site, settings, money } from './store.js';
+import { dresses, site, settings, money, latin, fromArabicKeys } from './store.js';
 
 const HOME = 'https://dresscode00-sev.github.io/dresscode-app/';
 // الرقم الداخلي بيتكتب مختصر (22 حرف بدل 36): المربعات بتطلع أكبر والكاميرا بتقراها أسهل على ليبل صغير
@@ -10,7 +10,9 @@ const short = (id) => btoa(String.fromCharCode(...id.replace(/-/g, '').match(/..
 const long = (s) => [...atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==')].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
 export const dressUrl = (id) => HOME + (UUID.test(id) ? '#/d/' + short(id) : '#/dress/' + id);
 // بيقبل لينك الكود، أو كود الفستان مكتوب (W-001)
-export const readCode = (text) => { const k = /#\/d\/([\w-]{22})(?![\w-])/.exec(String(text || '')); if (k) return { id: long(k[1]) }; const m = /#\/dress\/([\w-]+)/.exec(String(text || '')); return m ? { id: m[1] } : { code: String(text || '').trim().toUpperCase() }; };
+export const readCode = (text) => { const k = /#\/d\/([\w-]{22})(?![\w-])/.exec(String(text || '')); if (k) return { id: long(k[1]) }; const m = /#\/dress\/([\w-]+)/.exec(String(text || '')); if (m) return { id: m[1] };
+  const c = latin(text).trim(); if (c.length > 25 && /[\u0600-\u06FF]/.test(c)) return { kb: true };
+  return { code: c.toUpperCase(), alt: fromArabicKeys(c) }; };
 
 export async function qrSVG(text) {
   const { default: qrcode } = await import('./vendor/qrcode.js');

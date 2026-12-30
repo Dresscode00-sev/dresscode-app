@@ -361,7 +361,7 @@ export async function render(el, params, { navigate }) {
         const ch = {};
         for (const k of Object.keys(draft)) if (!sameVal(draft[k], d[k])) ch[k] = draft[k];
         if (d.sample) ch.sample = undefined;
-        if (!(await patchDress(d.id, ch))) { dirty = false; toast('الفستان ده اتمسح من جهاز تاني', 'bad', 5000); navigate('dresses'); return; }
+        if (!(await patchDress(d.id, ch, d))) { dirty = false; toast('الفستان ده اتمسح من جهاز تاني', 'bad', 5000); navigate('dresses'); return; }
       }
       saved = true; dirty = false;
       for (const p of removed) await db.del('photos', p.id);

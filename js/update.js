@@ -1,6 +1,7 @@
 // التحديث إجباري قبل ما البرنامج يفتح: لو فيه نسخة جديدة بتنزل وتتثبت الأول، وبعدها شاشة الدخول.
 // من غير نت، أو لو السيرفر مردش بسرعة، البرنامج بيفتح بالنسخة اللي على الجهاز عشان الشغل ميقفش.
 import { $, esc } from './ui.js';
+import { leaving, askLeave, setLeave } from './leave.js';
 import { cloudWindow, dressArt, brandRow } from './shell.js';
 
 const CHECK = 7000;        // أقصى وقت نستنى فيه رد "فيه نسخة جديدة؟"
@@ -94,13 +95,13 @@ export async function updateFirst() {
 }
 
 // البرنامج مقفول ومحدش شغال: النسخة اللي نزلت في الخلفية بتتطبق من غير ما حد يدوس حاجة
-export const applyIdle = () => { if (reg?.waiting && navigator.serviceWorker.controller) apply(reg.waiting); };
+export const applyIdle = () => { if (!leaving() && reg?.waiting && navigator.serviceWorker.controller) apply(reg.waiting); };
 
 // والبرنامج مفتوح: الشغل ميتقطعش، بيظهر زرار "حدّث دلوقتي"، ولو متداسش التحديث بينزل إجباري الفتحة الجاية
 export async function watchUpdates() {
   if (!canSW()) return;
   reg = await navigator.serviceWorker.register('sw.js');
-  const show = (w) => { $('#update').hidden = false; $('#update-go').onclick = () => apply(w); };
+  const show = (w) => { $('#update').hidden = false; $('#update-go').onclick = async () => { const m = leaving(); if (m && !(await askLeave(m))) return; setLeave(null); apply(w); }; };
   if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
   reg.addEventListener('updatefound', () => {
     const w = reg.installing;

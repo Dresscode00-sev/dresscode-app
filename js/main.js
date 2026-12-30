@@ -19,14 +19,14 @@ import { initWa } from './wa.js';
 import { initAuto } from './auto.js';
 import { initAutoBackup } from './autobackup.js';
 import { initPush } from './push.js';
-import { settings, feat } from './store.js';
+import { settings, feat, siteUrl } from './store.js';
 import { onChange, db } from './db.js';
 import { updateFirst, watchUpdates, applyIdle } from './update.js';
 import { readCode } from './qr.js';
 import { today } from './dates.js';
 import { initAutoPub } from './autopub.js';
 
-export const VERSION = '0.13.0';
+export const VERSION = '0.14.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -67,12 +67,12 @@ function meBtn(id) {
 }
 
 // لينك موقع الفساتين تحت في القايمة (بيفتح في المتصفح، حتى من برنامج الويندوز)
-const SHOP_SITE = 'https://dresscode00-sev.github.io/dresscode/';
-function siteLink() {
-  if (document.getElementById('side-site')) return;
+async function siteLink() {
+  const url = await siteUrl(), old = document.getElementById('side-site');
+  if (old) { if (url) old.href = url; old.hidden = !url; return; }
   const a = document.createElement('a');
   a.id = 'side-site'; a.className = 'side__site';
-  a.href = SHOP_SITE; a.target = '_blank'; a.rel = 'noopener';
+  a.href = url || '#'; a.hidden = !url; a.target = '_blank'; a.rel = 'noopener';
   a.innerHTML = `${icon('globe')}<span>موقع الفساتين</span><b aria-hidden="true">↗</b>`;
   const sync = document.getElementById('sync');
   if (sync) sync.before(a); else document.querySelector('.side__foot')?.append(a);
@@ -185,7 +185,8 @@ async function badges() {
   if (reqN >= 0 && n > reqN) { sound('hello'); toast(n - reqN === 1 ? 'طلب حجز جديد من الموقع' : 'طلبات حجز جديدة من الموقع', 'info', 6000); }
   reqN = n;
 }
-let badgeT; onChange((n) => { if (n === 'requests' || n === 'meta') { clearTimeout(badgeT); badgeT = setTimeout(() => badges().catch(() => {}), 200); } });
+let badgeT; onChange((n) => { if (n === 'meta') siteLink().catch(() => {});
+  if (n === 'requests' || n === 'meta') { clearTimeout(badgeT); badgeT = setTimeout(() => badges().catch(() => {}), 200); } });
 
 const first0 = (p) => p.split('/')[0] || 'home';
 // الشاشة وقعت: بدل صفحة فاضية، رسالة واضحة وزرار يجرب تاني. الخطأ اتسجل في سجل الأخطاء
@@ -322,7 +323,9 @@ async function start() {
   initErrors(VERSION, sendErrors);
   initShell();
   $('#ver').textContent = 'نسخة ' + VERSION;
-  siteLink();
+  siteLink().catch(() => {});
+  // شباك الويندوز بيسأل قبل ما يتقفل: في حاجة لسه متحفظتش؟
+  window.dcLeaving = () => { const m = leaving(); return m ? { title: String(m.title || ''), text: String(m.text || '') } : null; };
   ripple(document.body);
   initMotion(); initQuick(); initSound(); initLink(); initWa(); appFeel();
   await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث

@@ -62,6 +62,11 @@ export async function render(el) {
     const bctx = agenda.length || inst.length ? await loadCtx() : null, ictx = bctx;
     // حجزين على نفس الفستان في نفس الأيام
     const dbl = await doubleBookings();
+    // كود واحد على فستانين (جهازين ضافوا وهما من غير نت)
+    const codes = new Map(); if (can('dress.edit')) for (const d of live) codes.set(d.code, [...(codes.get(d.code) || []), d]);
+    const twins = [...codes.values()].filter((l) => l.length > 1);
+    // النسخة اليومية على الكمبيوتر وقفت
+    const ab = isOwner() && window.dcShell?.backup ? await db.meta('autoBackup', null) : null, abBad = ab?.on && (ab.err ? !ab.last || Date.now() - ab.last > 36 * 3600e3 : ab.last && Date.now() - ab.last > 4 * 864e5);
     // فلوس لسه ليها برة
     const out = can('money.view') ? await moneyOut() : null;
     // أول استعمال: لسه مفيش فساتين حقيقية ولا حجوزات
@@ -95,6 +100,8 @@ export async function render(el) {
     ${dbl.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>${dbl.length === 1 ? 'فستان محجوز مرتين في نفس الأيام' : `${dbl.length} فساتين محجوزين مرتين في نفس الأيام`}</b>
       <p style="margin:4px 0 8px">ده بيحصل لو جهازين عملوا حجز وهما من غير نت. افتحي الحجز وغيّري الفستان أو المعاد.</p>
       <div class="dbl__list">${dbl.map(([a, b]) => `<span>${esc(a.dressCode || '')}: <a href="#/booking/${a.id}">حجز #${a.no}</a> (${fmt(a.pickup, { day: 'numeric', month: 'short' })}) و <a href="#/booking/${b.id}">حجز #${b.no}</a> (${fmt(b.pickup, { day: 'numeric', month: 'short' })})</span>`).join('')}</div></div></section>` : ''}
+    ${twins.length ? `<section class="callout callout--bad st dbl" role="alert"><span>${icon('alert')}</span><div><b>كود واحد على كذا فستان</b><br>${twins.map((l) => `${esc(l[0].code)}: ${l.map((d, i) => `<a href="#/dress/${d.id}">${esc(d.name || `فستان ${i + 1}`)}</a>`).join(' و ')}`).join('<br>')}<br>غيّري كود واحد فيهم.</div></section>` : ''}
+    ${abBad ? `<a class="callout callout--bad st bk-nag" href="#/settings?t=ctl"><span>${icon('archive')}</span><div><b>النسخة اليومية ${ab.last ? `واقفة من ${Math.max(1, Math.floor((Date.now() - ab.last) / 864e5))} يوم` : 'لسه ماتعملتش'}</b><br>${esc(ab.err || 'راجعي الفولدر بتاعها.')}</div><span class="btn btn--dark btn--sm">شوفيها</span></a>` : ''}
     ${reqs ? `<a class="callout callout--dark st bk-nag" href="#/requests"><span>${icon('bell')}</span><div><b>${reqs === 1 ? 'طلب حجز جديد من الموقع' : `${reqs} طلبات حجز جديدة من الموقع`}</b><br>راجعيها وأكدي مع العميلة قبل ما حد يسبقها.</div><span class="btn btn--gold btn--sm">افتحيها</span></a>` : ''}
     ${freeW.length ? `<a class="callout callout--dark st bk-nag" href="#/bookings?v=wait"><span>${icon('clock')}</span><div><b>${freeW.length === 1 ? `${esc(freeW[0].w.code)} فضي، و${esc(freeW[0].w.name)} مستنياه` : `${freeW.length} عميلات مستنيين فساتين فضيت`}</b><br>كلميهم قبل ما حد تاني يحجز.</div><span class="btn btn--gold btn--sm">شوفيهم</span></a>` : ''}
     ${msgBad ? `<a class="callout st bk-nag" href="#/msgs?t=bad"><span>${icon('wa')}</span><div><b>${msgBad === 1 ? 'رسالة ماوصلتش' : `${msgBad} رسايل ماوصلوش`}</b><br>غالباً الرقم غلط أو مش على واتساب.</div><span class="btn btn--dark btn--sm">شوفيها</span></a>` : ''}

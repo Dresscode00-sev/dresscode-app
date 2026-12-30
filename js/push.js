@@ -3,7 +3,7 @@
 import { $, icon, toast } from './ui.js';
 import { db } from './db.js';
 import { can, canAny, isOwner, user } from './auth.js';
-import { connected, cloudState, syncWait, onCloud, call, PROJECT } from './cloud.js';
+import { connected, cloudState, pulledLately, syncWait, onCloud, call, PROJECT } from './cloud.js';
 import { allBookings, isLate } from './bookings.js';
 import { DEV } from './dev.js';
 import { today } from './dates.js';
@@ -17,7 +17,7 @@ const un64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')
 // إبلاغ باقي الأجهزة. لو مفيش نت أو سحابة: بيعدي في هدوء، والبيانات نفسها بتوصل مع المزامنة
 export function notify(kind, o = {}) {
   if (!connected()) return;
-  (async () => { await syncWait(); if (cloudState().phase !== 'synced') return; await call({ kind, ref: o.id || '', dev: DEV, no: o.no, code: o.code, day: o.day }); })().catch(() => {});
+  (async () => { await syncWait(); if (cloudState().phase !== 'synced' && !pulledLately()) return; await call({ kind, ref: o.id || '', dev: DEV, no: o.no, code: o.code, day: o.day }); })().catch(() => {});
 }
 async function lateCheck() {
   const k = 'dc.late', t = today(); if (new Date().getHours() < 11 || localStorage.getItem(k) === t) return;

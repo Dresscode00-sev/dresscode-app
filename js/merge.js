@@ -8,13 +8,19 @@ export const sameVal = (a, b) => a === b || flat(a) === flat(b);
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const isList = (x) => Array.isArray(x) && x.every((r) => isObj(r) && r.id != null);
 
+// صور الفستان: جهازين ضافوا صور مع بعض، الاتنين بيفضلوا. اللي اتمسح من أي ناحية بيفضل ممسوح، والترتيب ترتيبي
+export function mergeIds(base, mine, theirs) {
+  if (![mine, theirs].every(Array.isArray)) return mine;
+  const B = new Set(base || []), M = new Set(mine), T = new Set(theirs);
+  return [...mine.filter((x) => T.has(x) || !B.has(x)), ...theirs.filter((x) => !B.has(x) && !M.has(x))];
+}
 // سجل (حجز، فستان، عميلة): خانة خانة، من غير ما ندخل جوه الخانة نفسها (التوقيع مثلاً يا كله يا لأ)
 export function mergeRec(base, mine, theirs) {
   if (!isObj(base) || !isObj(mine) || !isObj(theirs)) return mine;
   const out = { ...theirs };
   for (const k of new Set([...Object.keys(base), ...Object.keys(mine)])) {
     if (sameVal(base[k], mine[k])) continue;
-    if (mine[k] === undefined) delete out[k]; else out[k] = mine[k];
+    if (mine[k] === undefined) delete out[k]; else out[k] = k === 'photos' ? mergeIds(base[k], mine[k], theirs[k]) : mine[k];
   }
   return out;
 }

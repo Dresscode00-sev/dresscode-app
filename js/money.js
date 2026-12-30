@@ -65,14 +65,15 @@ export function periodTotals(pays, from, to) {
 }
 
 // الأرصدة من أول ما بدأنا: فين الفلوس دلوقتي (كل طريقة دفع لوحدها) والتأمينات اللي معانا
+const r2 = (n) => Math.round(n * 100) / 100;
 export function balances(pays, methods) {
   const by = Object.fromEntries(methods.map((m) => [m, 0]));
   let ins = 0;
   for (const p of pays) {
     const k = KIND[p.kind]; if (!k) continue;
     const a = Number(p.amount) || 0;
-    ins += k.ins * a;
-    if (k.cash && p.method && p.method !== 'من التأمين') by[p.method] = (by[p.method] || 0) + k.cash * a;
+    ins = r2(ins + k.ins * a);
+    if (k.cash && p.method && p.method !== 'من التأمين') by[p.method] = r2((by[p.method] || 0) + k.cash * a);
   }
   return { by, ins };
 }
@@ -115,7 +116,7 @@ export async function deleteManual(p) {
 // عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
 export async function saveCount({ method, expected, counted, note }) {
   must('money.count');
-  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: counted - expected, note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
+  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: r2(counted - expected), note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));

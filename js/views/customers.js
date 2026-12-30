@@ -2,7 +2,7 @@
 import { esc, icon, $, $$, toast, modal, stagger, countUp, still } from '../ui.js';
 import { flip } from '../motion.js';
 import { onChange } from '../db.js';
-import { settings, money, normalizePhone, validPhone, norm } from '../store.js';
+import { settings, siteUrl, money, normalizePhone, validPhone, norm } from '../store.js';
 import { waLink } from '../bookings.js';
 import { waOn, sendDirect } from '../wa.js';
 import { short } from '../dates.js';
@@ -11,11 +11,10 @@ import { uid } from '../db.js';
 import { can } from '../auth.js';
 
 export const title = 'العملاء';
-const SITE_URL = 'https://dresscode00-sev.github.io/dresscode/';
 
 export async function render(el, _p, { navigate }) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const s = await settings();
+  const s = await settings(), SITE_URL = await siteUrl();
   const SEG = segments(s.types);
   const state = { text: '', seg: q.get('s') || '', sort: 'recent' };
   let stats, all, camp = () => {};
@@ -32,7 +31,7 @@ export async function render(el, _p, { navigate }) {
   <div class="kpis kpis--row" id="kpis"></div>
   <div class="tools">
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="دوّري بالاسم أو الرقم" aria-label="بحث"></label>
-    <div class="seg" id="sort"><button data-s="recent" class="is-on">الأحدث</button><button data-s="spent">الأكتر تعامل</button><button data-s="name">الاسم</button></div>
+    <div class="seg" id="sort"><button data-s="recent" class="is-on">الأحدث</button>${can('money.view') ? '<button data-s="spent">الأكتر تعامل</button>' : ''}<button data-s="name">الاسم</button></div>
   </div>
   <div class="tools"><div class="chips" id="segs"></div></div>
   <div class="camp st" id="camp"></div>
@@ -58,7 +57,7 @@ export async function render(el, _p, { navigate }) {
     $('#kpis', el).innerHTML = card('', 'users', 'كل العملاء', all.length, `${by('new').length} جديدة آخر شهر`)
       + card('active', 'calendar', 'عندهم حجز', by('active').length, 'حجز شغال دلوقتي')
       + card('repeat', 'star', 'رجعوا تاني', rep, `${all.length ? Math.round(rep / all.length * 100) : 0}% من العملاء`)
-      + card('owe', 'alert', 'عليهم فلوس', owe.reduce((t, x) => t + x.debt + (x.due || 0), 0), owe.length ? `${owe.length} عميلة` : 'مفيش', ' data-money');
+      + (can('money.view') ? card('owe', 'alert', 'عليهم فلوس', owe.reduce((t, x) => t + x.debt + (x.due || 0), 0), owe.length ? `${owe.length} عميلة` : 'مفيش', ' data-money') : card('owe', 'alert', 'عليهم فلوس', owe.length, owe.length ? 'عميلة' : 'مفيش'));
     $$('#kpis [data-n]', el).forEach((b) => countUp(b, +b.dataset.n, b.hasAttribute('data-money') ? { fmt: (n) => money(Math.round(n), s.currency) } : undefined));
   }
 
@@ -96,7 +95,7 @@ export async function render(el, _p, { navigate }) {
         </div>
         <div class="crow__e">
           ${x.debt || x.due ? `<span class="pill ${x.debt ? 't-bad' : 't-gold'}">عليها ${money(x.debt + (x.due || 0), s.currency)}</span>` : x.active ? '<span class="pill t-gold">عندها حجز</span>' : ''}
-          ${x.spent ? `<span class="crow__m">${money(x.spent, s.currency)}</span>` : ''}
+          ${x.spent && can('money.view') ? `<span class="crow__m">${money(x.spent, s.currency)}</span>` : ''}
           ${can('booking.create') ? `<a class="btn btn--ghost btn--sm btn--icon crow__bk" href="#/booking/new?customer=${c.id}" aria-label="حجز جديد لـ ${esc(c.name)}" title="حجز جديد">${icon('calendar')}</a>` : ''}
           ${c.phone ? `<a class="btn btn--wa btn--sm btn--icon" href="${waLink(c.phone, '')}" target="_blank" rel="noopener" aria-label="واتساب ${esc(c.name)}">${icon('wa')}</a>` : ''}
         </div>
