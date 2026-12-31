@@ -1,6 +1,6 @@
 // قايمة الانتظار: الكروت، نافذة التسجيل، وتنبيه "الفستان فضي وفي حد مستنيه"
 import { esc, icon, $, modal, toast, confirmBox } from './ui.js';
-import { dateIn } from './datefield.js';
+import { dateIn, markDates } from './datefield.js';
 import { db } from './db.js';
 import { settings } from './store.js';
 import { fillRequest, searchCustomers } from './bookings.js';
@@ -40,6 +40,7 @@ export async function waitModal(dress, { event = '', name = '', phone = '', why 
     <div class="range-msg" id="wt-m" style="margin-top:12px" hidden></div>
     <div class="modal__acts" style="margin-top:14px"><button class="btn btn--gold" data-ok>${icon('check')}سجّليها</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
   (box, done) => {
+    markDates('wt-e', () => (bs.some((b) => b.dressId === dress.id) ? { text: `${dress.code} محجوز في الأيام دي`, on: (d) => d >= today() && !isFree({ dressId: dress.id, event: d }, bs, s) } : null));
     const msg = (t, ok) => { const m = $('#wt-m', box); m.hidden = !t; m.className = 'range-msg ' + (ok ? 'is-ok' : 'is-bad'); m.innerHTML = `${icon(ok ? 'check' : 'alert')}<span>${esc(t)}</span>`; };
     const chk = () => { const e = $('#wt-e', box).value; if (validDate(e) && e >= today() && isFree({ dressId: dress.id, event: e }, bs, s)) msg('الفستان فاضي في اليوم ده، تقدري تحجزيه على طول', true); else msg(''); };
     $('#wt-e', box).addEventListener('change', chk); chk();

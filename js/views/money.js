@@ -4,12 +4,12 @@ import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, ta
 import { dateIn } from '../datefield.js';
 import { onChange } from '../db.js';
 import { settings, money, num } from '../store.js';
-import { rel, today, iso } from '../dates.js';
+import { rel, today, workDay } from '../dates.js';
 import { can, canAny, enabled, isOwner, user } from '../auth.js';
 import { dressEarnings } from '../bookings.js';
 import { db } from '../db.js';
 import { nextInst } from '../payplan.js';
-import { KIND, MANUAL, EXPENSE_CATS, periods, ledger, periodTotals, balances, receivables, addManual, deleteManual, saveCount, drawerCounts, stockValue } from '../money.js';
+import { KIND, MANUAL, EXPENSE_CATS, periods, ledger, periodTotals, balances, receivables, addManual, deleteManual, saveCount, drawerCounts, stockValue, dayOf } from '../money.js';
 
 export const title = 'الفلوس';
 
@@ -61,15 +61,15 @@ export async function render(el) {
   const full = can('money.view');
   function paintMine() {
     $('#per', el).innerHTML = '';
-    const mine = L.pays.filter((p) => p.manual && p.byId === me?.id && new Date(p.createdAt || p.at).toDateString() === new Date().toDateString()).sort((a, b) => (b.createdAt || b.at) - (a.createdAt || a.at));
-    const myCounts = counts.filter((c) => c.byId === me?.id && new Date(c.at).toDateString() === new Date().toDateString());
+    const mine = L.pays.filter((p) => p.manual && p.byId === me?.id && workDay(p.createdAt || p.at) === workDay()).sort((a, b) => (b.createdAt || b.at) - (a.createdAt || a.at));
+    const myCounts = counts.filter((c) => c.byId === me?.id && workDay(c.at) === workDay());
     $('#body', el).innerHTML = `
     <section class="card st">
       <h2 class="sec">${icon('clock')}اللي سجلتيه النهارده <small>${mine.length + myCounts.length}</small></h2>
       ${mine.length || myCounts.length ? `<div class="ledger">${mine.map((p) => { const k = KIND[p.kind];
         return `<div class="lrow st lrow--${k.group}"><span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : 'cash')}</span>
           <div class="lrow__b"><b>${esc(k.label)}${p.category ? ` · ${esc(p.category)}` : ''}</b><small>${esc([p.dressCode, p.note].filter(Boolean).join(' · '))}</small></div>
-          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${iso(new Date(p.at)) === today() ? '' : `ليوم ${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })} · `}${new Date(p.createdAt || p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
+          <div class="lrow__e"><b class="${k.cash < 0 ? 'neg' : 'pos'}">${k.cash < 0 ? '−' : '+'}${m(p.amount)}</b><small>${dayOf(p) === workDay() ? '' : `ليوم ${new Date(p.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })} · `}${new Date(p.createdAt || p.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${esc(p.method || '')}</small></div>
           <button class="btn btn--ghost btn--sm btn--icon" data-del="${p.id}" aria-label="امسحي">${icon('trash')}</button></div>`; }).join('')}
         ${myCounts.map((c) => `<div class="lrow st"><span class="lrow__ic">${icon('check')}</span><div class="lrow__b"><b>عدّ ${esc(c.method)}</b><small>${esc(c.note || '')}</small></div><div class="lrow__e"><b>${m(c.counted)}</b><small>${new Date(c.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}</small></div></div>`).join('')}</div>`
         : `<div class="empty">${icon('cash')}<p>لسه مسجلتيش حاجة النهارده.</p></div>`}
@@ -88,7 +88,7 @@ export async function render(el) {
     const rows = T.list.filter((p) => !state.g || KIND[p.kind]?.group === state.g);
     const dayName = (t) => new Date(t).toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
     const nets = new Map();
-    for (const p of rows) { const d = iso(new Date(p.at)); nets.set(d, (nets.get(d) || 0) + (KIND[p.kind]?.cash || 0) * p.amount); }
+    for (const p of rows) { const d = dayOf(p); nets.set(d, (nets.get(d) || 0) + (KIND[p.kind]?.cash || 0) * p.amount); }
     const dayNet = (d) => { const n = nets.get(d); return n ? `${n < 0 ? '−' : '+'}${m(Math.abs(n))}` : ''; };
     const groups = [['', 'الكل'], ['in', 'دخل'], ['ins', 'تأمينات'], ['exp', 'مصاريف'], ['box', 'سحب وإيداع']];
     const brk = [['rent', 'إيجار'], ['sale', 'بيع'], ['damage', 'تعويض تلف'], ['deduct', 'خصم من التأمين'], ['refund', 'مرتجعات (−)']].filter(([k]) => T.by[k]);
@@ -108,7 +108,7 @@ export async function render(el) {
       <section class="card st">
         <h2 class="sec">${icon('cash')}الفلوس فين دلوقتي <small>من أول ما بدأنا</small></h2>
         <div class="wallets">${Object.entries(B.by).map(([k, v], i) => `<div class="wallet${i ? '' : ' wallet--cash'}"><span>${esc(k)}</span><b class="${v < 0 ? 'neg' : ''}">${m(v)}</b>${i ? '' : `<small>${lastCash ? `آخر عدّ ${new Date(lastCash.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })}${lastCash.diff ? ` · كان ${lastCash.diff < 0 ? 'ناقص' : 'زيادة'} ${m(Math.abs(lastCash.diff))}` : ' · مظبوط ✓'}` : 'لسه متعدّش'}</small>`}</div>`).join('')}</div>
-        <div class="held-row">${icon('target')}<span><b>منهم تأمينات ${m(B.ins)}</b><small>أمانة بترجع للعملاء، مش دخل</small></span></div>
+        <div class="held-row">${icon('target')}<span><b>المجموع ${m(Object.values(B.by).reduce((x, v) => x + v, 0))}، منهم تأمينات ${m(B.ins)}</b><small>التأمينات أمانة بترجع للعملاء، مش دخل</small></span></div>
         <p class="hint" style="margin:12px 0 0">لو صرفتي حاجة من الدرج سجّليها مصروف، ولو خدتي فلوس للبنك أو للبيت سجّليها سحب.</p>
       </section>
 
@@ -160,7 +160,7 @@ export async function render(el) {
         <div class="seg seg--scroll" id="grp">${groups.map(([g, l]) => `<button data-g="${g}" class="${g === state.g ? 'is-on' : ''}">${l}</button>`).join('')}</div>
       </div>
       ${rows.length ? `<div class="ledger">${rows.slice(0, state.n).map((p, i) => { const k = KIND[p.kind] || { cash: 0, label: p.kind }; const sign = k.cash > 0 ? '+' : k.cash < 0 ? '−' : '';
-        const dk = iso(new Date(p.at)), head = i && iso(new Date(rows[i - 1].at)) === dk ? '' : `<h3 class="lday">${dk === today() ? 'النهارده' : dayName(p.at)}<span>${dayNet(dk)}</span></h3>`;
+        const dk = dayOf(p), head = i && dayOf(rows[i - 1]) === dk ? '' : `<h3 class="lday">${dk === workDay() ? 'النهارده' : dayName(dk + 'T12:00:00')}<span>${dayNet(dk)}</span></h3>`;
         return `${head}<div class="lrow st lrow--${k.group}">
           <span class="lrow__ic">${icon(k.group === 'exp' ? 'download' : k.group === 'box' ? 'cash' : k.group === 'ins' ? 'target' : 'cash')}</span>
           <div class="lrow__b"><b>${esc(k.label)}${p.kind === 'expense' && p.category ? ` · ${esc(p.category)}` : ''}</b><small>${who(p)}</small></div>
@@ -203,7 +203,7 @@ export async function render(el) {
       <div class="fgrid">
         <div class="f"><label for="ma">المبلغ</label><div class="money"><input class="in" id="ma" inputmode="numeric" autocomplete="off"><em>${s.currency}</em></div></div>
         <div class="f"><label for="mm">من</label><select class="in" id="mm">${s.methods.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
-        <div class="f"><label for="md-b">اليوم</label>${dateIn('md', today(), { q: 'past', max: today() })}</div>
+        <div class="f"><label for="md-b">اليوم</label>${dateIn('md', workDay(), { q: 'past', max: workDay() })}</div>
         ${kind === 'expense' && allD.length ? `<div class="f"><label for="mx">على فستان معين؟ <span class="hint">اختياري</span></label><input class="in in--ltr" id="mx" list="mx-l" autocomplete="off" placeholder="الكود" value="${esc(code)}"><datalist id="mx-l">${allD.filter((d) => d.status !== 'sold').map((d) => `<option value="${esc(d.code)}">${esc(d.name || d.type)}</option>`).join('')}</datalist></div>` : ''}
         <div class="f"><label for="mn">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="mn" placeholder="${kind === 'expense' ? 'مثلاً: دراي كلين 3 فساتين' : ''}"></div>
       </div>

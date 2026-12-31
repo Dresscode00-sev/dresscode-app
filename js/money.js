@@ -7,7 +7,7 @@
 import { db, uid } from './db.js';
 import { log, money } from './store.js';
 import { PAY, summary } from './bookings.js';
-import { today, addDays, iso } from './dates.js';
+import { addDays, iso, workDay } from './dates.js';
 import { user, must, can, isOwner } from './auth.js';
 
 export const KIND = {
@@ -27,7 +27,7 @@ export const EXPENSE_CATS = ['تنظيف ودراي كلين', 'تصليح وخ�
 
 // الفترات: الأسبوع بيبدأ السبت زي المحل
 export function periods() {
-  const t = today(), d = new Date(t + 'T12:00:00');
+  const t = workDay(), d = new Date(t + 'T12:00:00');
   const wkStart = addDays(t, -((d.getDay() + 1) % 7));
   const mStart = t.slice(0, 8) + '01';
   const pm = new Date(d.getFullYear(), d.getMonth() - 1, 1);
@@ -41,7 +41,8 @@ export function periods() {
     { id: 'all', label: 'من الأول', from: '0000-01-01', to: '9999-12-31' },
   ];
 }
-export const dayOf = (p) => iso(new Date(p.at));
+// يوم الشغل: دفعة الساعة 12:30 بالليل من نفس يوم الشغل، مش من بكرة (dates.js)
+export const dayOf = (p) => workDay(p.at);
 
 export async function ledger() {
   const [ps, bs, cs] = await Promise.all([db.all('payments'), db.all('bookings'), db.all('customers')]);
@@ -109,7 +110,7 @@ export async function addManual({ kind, amount, method, category = '', note = ''
   amount = Number(amount) || 0;
   if (amount <= 0) throw new Error('اكتبي المبلغ');
   // لو اختارتي يوم قديم، الحركة بتتسجل في اليوم ده (الضهر)
-  const at = day && day !== today() ? new Date(day + 'T12:00:00').getTime() : Date.now();
+  const at = day && day !== workDay() ? new Date(day + 'T12:00:00').getTime() : Date.now();
   const p = { id: uid(), kind, amount, method, category, note, at, createdAt: Date.now(), by: user()?.name || 'الأدمن', byId: user()?.id || null, manual: true };
   if (kind === 'expense' && dress) { p.dressId = dress.id; p.dressCode = dress.code; }
   await db.put('payments', p);
@@ -125,17 +126,21 @@ export async function deleteManual(p) {
 }
 
 // عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
-export async function saveCount({ method, expected, counted, note }) {
+export async function saveCount({ method, expected, counted, note, tell = true }) {
   must('money.count');
   // اللي بتعدّ من غير ما تشوف الفلوس: جهازها مش عليه كل الحركات، فالمفروض بيتحسب عند صاحبة المحل (drawerCounts)
   const blind = !can('money.view');
   const rec = { id: uid(), at: Date.now(), method, expected: blind ? null : expected, counted, diff: blind ? null : r2(counted - expected), note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
-  await db.setMeta('drawerCounts', all.slice(0, 100));
-  if (rec.diff || blind) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
+  await db.setMeta('drawerCounts', all.slice(0, 300));
+  if (tell) tellCounts([rec]);
   await log('money', rec.id, `عدّ ${method}: اتعدّ ${money(counted)}`); // المفروض والفرق بيظهروا للي بتشوف الفلوس بس (countLog)
   return rec;
+}
+// إشعار صاحبة المحل: مرة واحدة حتى لو اتعدّ كذا محفظة مع بعض
+export function tellCounts(recs) {
+  if (recs.some((r) => r.diff || r.diff == null)) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
 }
 // سطر العدّ في السجل: الرقم المفروض والفرق للي معاها "تشوف الفلوس" بس (والسطور القديمة كان مكتوب فيها)
 export function countLog(l, counts, full) {

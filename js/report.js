@@ -1,7 +1,7 @@
 // تقرير الفساتين: كل فستان كسب كام مقابل تمنه، ومين واقف، واقتراح بسببه. حساب بس (بيتجرب في tests).
 // الربح = الدخل − تمن الشرا − المصاريف اللي اتسجلت على الفستان نفسه (تنظيف، تصليح).
 // الدخل = إيجار + بيع + خصم من التأمين + تعويض − اللي اترد، بتاريخ الدفع نفسه، فمجموعه بيساوي دخل الفترة في شاشة الفلوس.
-import { iso, diffDays, addDays } from './dates.js';
+import { iso, diffDays, addDays, workDay } from './dates.js';
 
 const EARN = { rent: 1, sale: 1, deduct: 1, damage: 1, refund: -1 };
 const amt = (p) => (EARN[p.kind] || 0) * (Number(p.amount) || 0);
@@ -18,9 +18,9 @@ export function dressReport({ dresses, bookings, payments, waits = [], from, to,
   for (const p of payments) {
     if (p.kind === 'expense' && p.dressId) {
       if (!onDress(p)) continue;
-      const r = R.get(p.dressId), v = Number(p.amount) || 0, day = dayOf(p.at); if (r) { r.spent += v; if (day >= from && day <= to) r.periodSpent += v; } continue; }
+      const r = R.get(p.dressId), v = Number(p.amount) || 0, day = workDay(p.at); if (r) { r.spent += v; if (day >= from && day <= to) r.periodSpent += v; } continue; }
     const a = amt(p); if (!a || !p.bookingId) continue;
-    const r = R.get(byB.get(p.bookingId)?.dressId), day = dayOf(p.at), inP = day >= from && day <= to;
+    const r = R.get(byB.get(p.bookingId)?.dressId), day = workDay(p.at), inP = day >= from && day <= to;
     if (!r) { if (inP) other += a; continue; }
     r.total += a; if (inP) r.period += a;
   }

@@ -1,7 +1,7 @@
 // خانة التاريخ: بتكتب "الجمعة 8 يناير" بدل 01/08/2027، وبتفتح تقويم عربي (السبت الأول) فيه اختيارات سريعة.
 // جواها <input type="date"> عادي مخفي هو اللي شايل القيمة، فأي شاشة بتقراه وبتسمع input وchange زي ما كانت.
 import { $, esc, icon } from './ui.js';
-import { today, addDays, diffDays, parse, iso, fmt, short, rel, validDate, monthGrid, monthName, WEEK } from './dates.js';
+import { today, addDays, diffDays, parse, iso, fmt, short, rel, validDate, monthGrid, monthName, workDay, WEEK } from './dates.js';
 
 const FULL = { weekday: 'long', day: 'numeric', month: 'long' };
 // السنة بتتكتب لو الميعاد بعيد
@@ -31,7 +31,7 @@ export function quickDates(q, ref = '') {
     case 'event': return [['الخميس الجاي', nextDay(4)], ['الجمعة الجاية', fri], ['الجمعة اللي بعدها', addDays(fri, 7)], ['بعد شهر', plusMonth(t, 1)]];
     case 'pickup': return validDate(ref) ? [['قبلها بيومين', addDays(ref, -2)], ['قبلها بيوم', addDays(ref, -1)], ['يوم المناسبة نفسه', ref]] : [['النهارده', t], ['بكرة', addDays(t, 1)], ['الخميس الجاي', nextDay(4)]];
     case 'ret': return validDate(ref) ? [['تاني يوم المناسبة', addDays(ref, 1)], ['بعدها بيومين', addDays(ref, 2)], ['بعدها بـ3 أيام', addDays(ref, 3)]] : [['بكرة', addDays(t, 1)], ['السبت الجاي', nextDay(6)]];
-    case 'past': return [['النهارده', t], ['امبارح', addDays(t, -1)], ['أول امبارح', addDays(t, -2)]];
+    case 'past': { const w = workDay(); return [['النهارده', w], ['امبارح', addDays(w, -1)], ['أول امبارح', addDays(w, -2)]]; } // الفلوس بيوم الشغل
     case 'pay': return [['بعد أسبوع', addDays(t, 7)], ['بعد أسبوعين', addDays(t, 14)], ['أول الشهر الجاي', monthStart(t, 1)]];
     case 'promo': return [['النهارده', t], ['الجمعة الجاية', fri], ['آخر الشهر', addDays(monthStart(t, 1), -1)]];
     default: return [['النهارده', t], ['بكرة', addDays(t, 1)], ['السبت الجاي', nextDay(6)], ['بعد أسبوع', addDays(t, 7)]];
@@ -49,6 +49,9 @@ export function typed(s, past = false) {
 }
 
 // ---------- التقويم ----------
+// أيام بتتعلّم على التقويم (الفستان محجوز فيها). fn بترجع null لو مفيش حاجة تتعلّم دلوقتي، أو { on: (اليوم) => true/false, text }
+const marks = new Map();
+export const markDates = (id, fn) => marks.set(id, fn);
 let dlg = null;
 function open(btn) {
   const wrap = btn.closest('.dt'), inp = $('.dt__v', wrap), t = today();
@@ -58,14 +61,16 @@ function open(btn) {
   let extra = []; try { extra = JSON.parse(wrap.dataset.dx) || []; } catch { /* */ }
   const quick = [...extra, ...quickDates(wrap.dataset.dq, refV)].filter(([, d], i, a) => validDate(d) && !out(d) && a.findIndex((z) => z[1] === d) === i).slice(0, 5);
   let at = validDate(inp.value) ? inp.value : validDate(refV) ? refV : t; if (out(at)) at = min && at < min ? min : max;
+  const mark = inp.id && marks.get(inp.id)?.() || null;
   let y = +at.slice(0, 4), mo = +at.slice(5, 7) - 1, months = false;
 
   if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'dp'; dlg.id = 'dp'; document.body.append(dlg); }
   dlg.setAttribute('aria-label', name);
   dlg.innerHTML = `<div class="dp__in"><div class="dp__top"><b>${esc(name)}</b><button type="button" class="dp__x" aria-label="اقفلي">${icon('close')}</button></div>
-    ${quick.length ? `<div class="dp__q">${quick.map(([l, d]) => `<button type="button" data-d="${d}" class="${d === inp.value ? 'is-on' : ''}"><b>${esc(l)}</b><small>${short(d)}</small></button>`).join('')}</div>` : ''}
+    ${quick.length ? `<div class="dp__q">${quick.map(([l, d]) => `<button type="button" data-d="${d}" class="${d === inp.value ? 'is-on' : ''}${mark?.on(d) ? ' is-busy' : ''}"><b>${esc(l)}</b><small>${short(d)}${mark?.on(d) ? ' · محجوز' : ''}</small></button>`).join('')}</div>` : ''}
     <div class="dp__nav"><button type="button" data-m="-1" aria-label="اللي قبله">${icon('back')}</button><button type="button" class="dp__m" data-months aria-live="polite"></button><button type="button" class="dp__nx" data-m="1" aria-label="اللي بعده">${icon('back')}</button></div>
     <div class="dp__g"></div>
+    ${mark ? `<p class="dp__lg"><i></i>${esc(mark.text)}</p>` : ''}
     <div class="dp__f"><label class="dp__ty">أو اكتبيه <input class="in" inputmode="numeric" autocomplete="off" placeholder="15/1" maxlength="10"></label>
       ${wrap.dataset.dopt != null && inp.value ? '<button type="button" class="btn btn--ghost btn--sm" data-clear>من غير تاريخ</button>' : ''}</div></div>`;
   const g = $('.dp__g', dlg), ty = $('.dp__ty input', dlg);
@@ -84,8 +89,9 @@ function open(btn) {
     }
     g.className = 'dp__g';
     g.innerHTML = WEEK.map((w) => `<span>${w}</span>`).join('') + monthGrid(y, mo).map((d) => {
-      const cl = [d.inMonth ? '' : 'is-off', d.iso === t ? 'is-today' : '', d.iso === inp.value ? 'is-on' : '', d.iso === refV ? 'is-ref' : ''].filter(Boolean).join(' ');
-      return `<button type="button" data-d="${d.iso}" class="${cl}" tabindex="${d.iso === at ? 0 : -1}" aria-label="${fmt(d.iso)}${d.iso === refV ? '، يوم المناسبة' : ''}"${d.iso === inp.value ? ' aria-current="date"' : ''}${out(d.iso) ? ' disabled' : ''}>${d.day}</button>`;
+      const busy = mark?.on(d.iso);
+      const cl = [d.inMonth ? '' : 'is-off', busy ? 'is-busy' : '', d.iso === t ? 'is-today' : '', d.iso === inp.value ? 'is-on' : '', d.iso === refV ? 'is-ref' : ''].filter(Boolean).join(' ');
+      return `<button type="button" data-d="${d.iso}" class="${cl}" tabindex="${d.iso === at ? 0 : -1}" aria-label="${fmt(d.iso)}${d.iso === refV ? '، يوم المناسبة' : ''}${busy ? '، الفستان محجوز' : ''}"${d.iso === inp.value ? ' aria-current="date"' : ''}${out(d.iso) ? ' disabled' : ''}>${d.day}</button>`;
     }).join('');
     if (focus) $(`[data-d="${at}"]`, g)?.focus();
   }

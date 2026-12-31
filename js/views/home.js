@@ -24,7 +24,9 @@ async function dueInst(until) {
   const by = new Map(); for (const p of await db.all('payments')) { if (!by.has(p.bookingId)) by.set(p.bookingId, []); by.get(p.bookingId).push(p); }
   return (await db.all('bookings')).filter((b) => b.plan?.length && b.status !== 'cancelled').map((b) => ({ b, n: nextInst(b, summary(b, by.get(b.id) || []).due, today()) })).filter((x) => x.n && x.n.date <= until).sort((x, y) => x.n.date.localeCompare(y.n.date));
 }
+const MORE = 'dc.homeMore';
 export async function render(el) {
+  let allAg = false; // كل المواعيد مفتوحة
   const paint = async (calm = false) => {
     const all = await dresses();
     const s = await settings();
@@ -84,6 +86,8 @@ export async function render(el) {
     ].filter((x) => x[3]);
     const showSteps = owner && (real === 0 || nb === 0) && steps.some((x) => !x[0]);
     // محل لسه جديد: الخطوات فوق. أول ما يبقى فيه حجوزات، المواعيد هي اللي فوق
+    // على الموبايل: أول 4 مواعيد والباقي بزرار، والأرقام اللي تحت مطوية
+    const small = matchMedia('(max-width:900px)').matches, cut = small && !allAg ? 4 : 999;
     const stepsHTML = `<section class="card st start-steps"><h2 class="sec">${icon('star')}نبدأ؟ <small>${steps.filter((x) => x[0]).length} من ${steps.length}</small></h2>
       <ol>${steps.map(([done, t, href]) => `<li class="${done ? 'is-done' : ''}">${done ? `<span class="start-steps__ok">${icon('check')}</span><s>${t}</s>` : `<a href="${href}"><span class="start-steps__n"></span>${t}<b aria-hidden="true">←</b></a>`}</li>`).join('')}</ol></section>`;
     const bkOld = !showSteps && owner && !cloud && (real || nb) && (!lastBk || Date.now() - lastBk > 7 * 864e5);
@@ -116,7 +120,7 @@ export async function render(el) {
 
     <section class="card st agenda agenda--gold" style="margin-bottom:22px">
       <h2 class="sec">${icon('clock')}مواعيد النهارده وبكرة <small>${books.length} حجز شغال</small></h2>
-      ${agenda.length ? `<div class="agenda-grid" style="gap:10px">${agenda.map(([b, note, wa]) => rowHTML(b, bctx, { note, wa })).join('')}</div>`
+      ${agenda.length ? `<div class="agenda-grid" style="gap:10px">${agenda.slice(0, cut).map(([b, note, wa]) => rowHTML(b, bctx, { note, wa })).join('')}</div>${agenda.length > cut ? `<button type="button" class="btn btn--dark btn--sm" id="ag-more" style="margin-top:12px">وريني الباقي (${agenda.length - cut})</button>` : ''}`
         : `<p class="hint" style="margin:0">مفيش استلام ولا رجوع النهارده أو بكرة.${books.length ? '' : ' أول ما تعملي حجز هيظهر هنا.'}</p>`}
       <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/bookings">${icon('calendar')}كل الحجوزات والتقويم</a>${canDay && !shut ? ` <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/day">${icon('lock')}تقفيل اليوم</a>` : ''}
     </section>
@@ -130,6 +134,7 @@ export async function render(el) {
     ${showSteps && books.length ? stepsHTML : ''}
     ${bkOld ? `<a class="callout st bk-nag" href="#/me"><span>${icon('archive')}</span><div><b>${lastBk ? `آخر نسخة احتياطي من ${Math.floor((Date.now() - lastBk) / 864e5)} يوم` : 'لسه معملتيش نسخة احتياطي'}</b><br>البيانات على الجهاز ده بس. نزّلي نسخة كل أسبوع، أو اربطي المحل بالسحابة.</div><span class="btn btn--dark btn--sm">نزّلي نسخة</span></a>` : ''}
 
+    ${small ? `<details class="fold hmore st"${localStorage.getItem(MORE) ? ' open' : ''}><summary>أرقام المحل <small>${dirty && can('site.edit') ? 'في تعديلات مانزلتش على الموقع' : 'الفساتين، المخزون، آخر الحركات'}</small></summary>` : ''}
     <div class="kpis kpis--row">
       <a class="kpi kpi--dark st" href="#/dresses"><span>${icon('dress')}كل الفساتين</span><b data-n="${all.length}">0</b><small>${by.sold ? `منهم ${by.sold} اتباعوا` : 'في المخزن'}</small></a>
       <a class="kpi st" href="#/dresses?s=available"><span>${icon('check')}متاح دلوقتي</span><b data-n="${by.available}" style="color:var(--ok)">0</b><small>جاهز للإيجار</small></a>
@@ -164,7 +169,8 @@ export async function render(el) {
         <h2 class="sec">${enabled() && !can('money.view') ? 'آخر حاجات عملتيها' : 'آخر حاجات حصلت'}</h2>
         <div class="log">${log.length ? log.map((l) => `<div><span>${enabled() && l.by ? `<b>${esc(l.by)}</b> · ` : ''}${esc(countLog(l, counts, can('money.view')))}</span><time>${new Date(l.at).toLocaleString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' })}</time></div>`).join('') : '<p class="hint">لسه مفيش حاجة.</p>'}</div>
       </section>
-    </div>`;
+    </div>${small ? '</details>' : ''}`;
+    $('.hmore', el)?.addEventListener('toggle', (e) => { if (e.target.open) localStorage.setItem(MORE, '1'); else localStorage.removeItem(MORE); });
     const enter = () => {
     stagger(el);
     el.querySelectorAll('[data-n]').forEach((n) => countUp(n, +n.dataset.n));
@@ -173,6 +179,7 @@ export async function render(el) {
     if (calm) still(enter); else enter();
   };
   el.addEventListener('click', async (e) => {
+    if (e.target.closest('#ag-more')) { allAg = true; paint(true); return; }
     if (await taskClick(e)) return;
     const w = e.target.closest('[data-wa]'); if (w) { loadCtx().then((c) => openWA(w.dataset.wa, w.dataset.b, c)); return; }
     const r = e.target.closest('.brow'); if (r && !e.target.closest('a,button')) r.querySelector('.brow__a')?.click();

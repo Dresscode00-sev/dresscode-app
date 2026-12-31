@@ -12,7 +12,7 @@ import { printReceipt } from '../receipt.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { setLeave } from '../leave.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
-import { dateIn, setDate } from '../datefield.js';
+import { dateIn, setDate, markDates } from '../datefield.js';
 import { can, user } from '../auth.js';
 import { notify } from '../push.js';
 import { trashed } from '../store.js';
@@ -151,6 +151,17 @@ async function form(el, b, q, navigate) {
   const end = () => (f.kind === 'sale' ? '9999-12-31' : addDays(f.ret || f.pickup, Number(f.cleanDays) || 0));
   const datesOk = () => validDate(f.pickup) && (f.kind === 'sale' || validDate(f.ret));
   const clash = (dressId) => datesOk() ? list.filter((x) => x.dressId === dressId && x.id !== b?.id && isActive(x) && overlaps(f.pickup, end(), blockStart(x), blockEnd(x))) : [];
+
+  // التقويم بيعلّم الأيام اللي لو اتختارت الفستان هيبقى محجوز فيها (بالتنظيف بتاعه)
+  const markFor = (range) => () => {
+    const d = ctx.dresses.get(f.dressId); if (!d) return null;
+    const bs = list.filter((x) => x.dressId === d.id && x.id !== b?.id && isActive(x)); if (!bs.length) return null;
+    const z = (r) => (f.kind === 'sale' ? '9999-12-31' : addDays(r, Number(f.cleanDays) || 0));
+    return { text: `${d.code} محجوز في الأيام دي`, on: (day) => { const [p, r] = range(day); return bs.some((x) => overlaps(p, z(r), blockStart(x), blockEnd(x))); } };
+  };
+  markDates('event', markFor((d) => [touched.pickup && f.pickup ? f.pickup : addDays(d, -s.pickupBefore), touched.ret && f.ret ? f.ret : addDays(d, s.returnAfter)]));
+  markDates('pickup', markFor((d) => [d, f.ret && f.ret >= d ? f.ret : d]));
+  markDates('ret', markFor((d) => [f.pickup && f.pickup <= d ? f.pickup : d, d]));
 
   // ---------- المواعيد ----------
   function paintKind() {

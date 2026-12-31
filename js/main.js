@@ -27,7 +27,7 @@ import { readCode } from './qr.js';
 import { today } from './dates.js';
 import { initAutoPub } from './autopub.js';
 
-export const VERSION = '0.16.0';
+export const VERSION = '0.17.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
