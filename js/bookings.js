@@ -7,6 +7,7 @@
 //   deduct       جزء من التأمين اتخصم بسبب تلف (اتحوّل من أمانة لدخل، من غير ما فلوس تتحرك)
 //   damage       تعويض تلف دفعته العميلة فوق التأمين
 //   refund       فلوس رجّعناها عند إلغاء الحجز
+import { callName } from './names.js';
 import { db, uid } from './db.js';
 import { log, normalizePhone, settings, site, money, norm, markDays } from './store.js';
 import { user, must, can, canAny } from './auth.js';
@@ -298,7 +299,7 @@ export async function fillTemplate(key, b, c, d, sum, task = null, inst = '') {
   const cur = s.currency;
   const m = (n) => money(n, cur);
   const map = {
-    'الاسم': (c?.name || '').split(' ')[0] || 'حبيبتي',
+    'الاسم': callName(c?.name) || 'حبيبتي',
     'الاسم_كامل': c?.name || '',
     'الكود': b.dressCode + (d?.name ? ` (${d.name})` : ''),
     'المناسبة': fmt(b.event),
@@ -340,7 +341,7 @@ function fill(t, map) {
 // رسايل طلبات الموقع: لسه مفيش حجز ولا عميلة متسجلة
 export async function fillRequest(key, r) {
   const [s, st] = await Promise.all([settings(), site()]);
-  return fill(s.templates[key], { 'الاسم': (r.name || '').split(' ')[0], 'الاسم_كامل': r.name || '', 'الكود': r.code, 'المناسبة': fmt(r.event), 'العنوان': plainAddr(st) });
+  return fill(s.templates[key], { 'الاسم': callName(r.name), 'الاسم_كامل': r.name || '', 'الكود': r.code, 'المناسبة': fmt(r.event), 'العنوان': plainAddr(st) });
 }
 export const TEMPLATE_LABELS = {
   confirm: 'تأكيد الحجز', fitting: 'تذكير بالبروفة', inst: 'تذكير بالقسط', pickup: 'تذكير بالاستلام', return: 'تذكير بالرجوع',

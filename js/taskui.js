@@ -1,5 +1,6 @@
 // شكل البروفة والتعديل: السطر اللي بيظهر في كل الشاشات، ونافذة الإضافة والتعديل.
 import { esc, icon, $, modal, toast, confirmBox } from './ui.js';
+import { dateIn } from './datefield.js';
 import { db } from './db.js';
 import { can, activePeople, user, enabled, seesPeople } from './auth.js';
 import { canTask, saveTask, deleteTask, doneTask, timeLabel, dayGroup } from './tasks.js';
@@ -41,7 +42,7 @@ export async function taskModal(kind, { b = null, t = null, dress = null } = {})
   const r = await modal(`<h3 class="modal__t">${icon(fit ? 'clock' : 'scissors')} ${t ? 'تعديل' : ''} ${fit ? 'بروفة' : 'تعديل على الفستان'} ${base.code ? `<span class="code">${esc(base.code)}</span>` : ''}</h3>
     <div class="fgrid">
       ${fit ? '' : `<div class="f f--full"><label for="tk-x">المطلوب إيه؟</label><input class="in" id="tk-x" maxlength="200" placeholder="مثلاً: تضييق الوسط 2 سم، تقصير الديل" value="${esc(base.text)}"></div>`}
-      <div class="f"><label for="tk-d">${fit ? 'اليوم' : 'لازم يخلص يوم'}${fit ? '' : ' <span class="hint">اختياري</span>'}</label><input class="in" type="date" id="tk-d" value="${date0}"></div>
+      <div class="f"><label for="tk-d-b">${fit ? 'اليوم' : 'لازم يخلص يوم'}${fit ? '' : ' <span class="hint">اختياري</span>'}</label>${dateIn('tk-d', date0, { opt: !fit, max: b ? b.pickup : '', x: b ? [['قبل الاستلام بأسبوع', addDays(b.pickup, -7)], ['قبله بيومين', addDays(b.pickup, -2)]].filter((z) => z[1] >= today()) : [] })}</div>
       ${fit ? `<div class="f"><label for="tk-t">الساعة</label><select class="in" id="tk-t"><option value="">من غير ساعة</option>${[...new Set([...HOURS, base.time].filter(Boolean))].sort().map((h) => `<option value="${h}"${h === base.time ? ' selected' : ''}>${timeLabel(h)}</option>`).join('')}</select></div>` : ''}
       ${people.length > 1 ? `<div class="f"><label for="tk-w">مين مسؤولة</label><select class="in" id="tk-w"><option value="">أي حد</option>${people.map((p) => `<option value="${esc(p.id)}"${p.id === base.who ? ' selected' : ''}>${esc(p.name)}${p.id === user()?.id ? ' (إنتي)' : ''}</option>`).join('')}</select></div>` : ''}
       ${fit ? `<div class="f f--full"><label for="tk-x">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="tk-x" maxlength="200" placeholder="مثلاً: تجيب الجزمة معاها" value="${esc(base.text)}"></div>` : ''}

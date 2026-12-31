@@ -1,5 +1,6 @@
 // شاشة القفل: مين بتشتغل دلوقتي + الرقم السري، ونافذة "اكتبي رقمك تاني" لفتح الخزن.
 import { $, $$, esc, icon, modal, reduced, toast } from './ui.js';
+import { callName } from './names.js';
 import { people, login, setPassword, ownerId, forgetMe, recover, recoverWithAccount, acctRecovery, unlock, waitFor, user, PIN_LEN, validPin, changeMyPin } from './auth.js';
 import { onCloud, changeCloudPassword } from './cloud.js';
 import { latin } from './store.js';
@@ -74,7 +75,7 @@ export function showLock({ owner = null } = {}) {
     try {
       await login(sel.id, pin);
       $('.dots', el).classList.replace('is-busy', 'is-ok');
-      msg(`أهلاً يا ${sel.name.split(' ')[0]} 🤍`);
+      msg(`أهلاً يا ${callName(sel.name)} 🤍`);
       el.classList.add('is-open');
       setTimeout(() => close(), reduced() ? 0 : 650);
     } catch (err) {

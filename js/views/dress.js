@@ -52,8 +52,7 @@ export async function render(el, params, { navigate }) {
       <div class="dhero__a">${can('booking.create') && d.status !== 'sold' ? `<a class="btn btn--gold" href="#/booking/new?dress=${d.id}">${icon('calendar')}احجزي الفستان</a>` : ''}
         ${feat().qr ? `<button type="button" class="btn btn--ghost" id="qr">${icon('qr')}كود الفستان</button>` : ''}
         ${feat().fit && canTask() && d.status !== 'sold' ? `<button type="button" class="btn btn--ghost" id="fix">${icon('scissors')}محتاج تصليح</button>` : ''}
-        ${can('money.expense') && d.status !== 'sold' ? `<a class="btn btn--ghost" href="#/money?exp=${d.id}">${icon('cash')}سجّلي مصروف عليه</a>` : ''}
-        ${can('dress.delete') ? `<button type="button" class="btn btn--line-bad" id="del">${icon('trash')}امسحي الفستان</button>` : ''}</div></section>`}
+        ${can('money.expense') && d.status !== 'sold' ? `<a class="btn btn--ghost" href="#/money?exp=${d.id}">${icon('cash')}سجّلي مصروف عليه</a>` : ''}</div></section>`}
 
   <div id="dtk"></div>
   <div class="form">
@@ -130,6 +129,7 @@ export async function render(el, params, { navigate }) {
     </div>
   </div>
 
+  ${!isNew && can('dress.delete') ? `<section class="delz st"><div><b>مش محتاجة الفستان ده خالص؟</b><small>لو اتباع أو بيتصلّح غيّري حالته بس، وحجوزاته وفلوسه تفضل باينة.</small></div><button type="button" class="btn btn--line-bad btn--sm" id="del">${icon('trash')}امسحي الفستان</button></section>` : ''}
   <div class="savebar">
     <span class="savebar__msg" id="msg">${isNew ? 'فستان جديد لسه متحفظش' : 'مفيش تعديلات'}</span>
     <button class="btn btn--gold" id="save">${icon('check')}احفظي</button>

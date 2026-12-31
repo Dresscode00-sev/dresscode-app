@@ -1,5 +1,6 @@
 // العملاء: أرقام كل عميلة (حجوزات، فلوس، مديونية)، التصنيفات للعروض، وصور البطاقة.
 // صور البطاقة بتتحفظ في مكان لوحدها (idcards) ومبتدخلش في النشر أبداً.
+import { callName } from './names.js';
 import { db, uid } from './db.js';
 import { log, normalizePhone, validPhone, showPhone } from './store.js';
 export { showPhone };
@@ -138,7 +139,7 @@ export const CAMPAIGN_IDEAS = [
   { label: 'تهنئة', text: 'كل سنة وإنتي طيبة يا {الاسم} 🤍\nمن كل فريق Dress Code.' },
 ];
 export function fillCampaign(text, c, siteUrl) {
-  return text.replace(/\{الاسم\}/g, (c.name || '').split(' ')[0] || 'حبيبتي').replace(/\{الموقع\}/g, siteUrl);
+  return text.replace(/\{الاسم\}/g, callName(c.name) || 'حبيبتي').replace(/\{الموقع\}/g, siteUrl);
 }
 export async function saveCampaign(cmp) {
   const all = await db.meta('campaigns', []);

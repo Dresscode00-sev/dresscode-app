@@ -1,10 +1,11 @@
 // الفلوس: دخل الفترة، المصاريف، فين الفلوس دلوقتي، التأمينات لوحدها، واللي جاي.
 import { sound } from '../sound.js';
 import { esc, icon, $, $$, toast, modal, confirmBox, stagger, countUp, still, tabs, tabBar, askedTab } from '../ui.js';
+import { dateIn } from '../datefield.js';
 import { onChange } from '../db.js';
 import { settings, money, num } from '../store.js';
 import { rel, today, iso } from '../dates.js';
-import { can, enabled, isOwner, user } from '../auth.js';
+import { can, canAny, enabled, isOwner, user } from '../auth.js';
 import { dressEarnings } from '../bookings.js';
 import { db } from '../db.js';
 import { nextInst } from '../payplan.js';
@@ -25,6 +26,7 @@ export async function render(el) {
   <div class="head">
     <div><h1>الفلوس</h1><p>${can('money.view') ? 'الدخل لوحده، والتأمينات لوحدها، وكل حركة ليها أصل.' : 'سجّلي المصاريف والسحب وعدّ الدرج.'}</p></div>
     <div class="head__acts">
+      ${canAny(['money.view', 'money.count']) ? `<a class="btn btn--dark" href="#/day">${icon('lock')}تقفيل اليوم</a>` : ''}
       ${can('money.view') ? `<a class="btn btn--ghost" href="#/report">${icon('chart')}تقرير الفساتين</a>` : ''}
       ${can('money.count') ? `<button class="btn btn--ghost" id="box">${icon('cash')}عدّي الدرج</button>` : ''}
       ${can('money.withdraw') ? `<button class="btn btn--ghost" id="wd">${icon('upload')}سحب أو إيداع</button>` : ''}
@@ -201,7 +203,7 @@ export async function render(el) {
       <div class="fgrid">
         <div class="f"><label for="ma">المبلغ</label><div class="money"><input class="in" id="ma" inputmode="numeric" autocomplete="off"><em>${s.currency}</em></div></div>
         <div class="f"><label for="mm">من</label><select class="in" id="mm">${s.methods.map((x) => `<option>${esc(x)}</option>`).join('')}</select></div>
-        <div class="f"><label for="md">اليوم</label><input class="in" type="date" id="md" value="${today()}" max="${today()}"></div>
+        <div class="f"><label for="md-b">اليوم</label>${dateIn('md', today(), { q: 'past', max: today() })}</div>
         ${kind === 'expense' && allD.length ? `<div class="f"><label for="mx">على فستان معين؟ <span class="hint">اختياري</span></label><input class="in in--ltr" id="mx" list="mx-l" autocomplete="off" placeholder="الكود" value="${esc(code)}"><datalist id="mx-l">${allD.filter((d) => d.status !== 'sold').map((d) => `<option value="${esc(d.code)}">${esc(d.name || d.type)}</option>`).join('')}</datalist></div>` : ''}
         <div class="f"><label for="mn">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="mn" placeholder="${kind === 'expense' ? 'مثلاً: دراي كلين 3 فساتين' : ''}"></div>
       </div>

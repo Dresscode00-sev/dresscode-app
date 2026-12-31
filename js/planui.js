@@ -1,5 +1,6 @@
 // تقسيط الباقي: الكارت اللي في الحجز ونافذة المواعيد. الحساب نفسه في payplan.js
 import { esc, icon, $, $$, modal, toast } from './ui.js';
+import { dateIn } from './datefield.js';
 import { money, num as toNum } from './store.js';
 import { savePlan } from './bookings.js';
 import { canAny } from './auth.js';
@@ -34,7 +35,7 @@ export async function planModal(b, m, s) {
     <p class="modal__p">الباقي <b>${$m(m.due)}</b>، والاستلام ${fmt(b.pickup)}.</p>
     <div class="fgrid plg">
       <div class="f"><label for="pl-n">كام قسط</label><select class="in" id="pl-n">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => `<option value="${n}"${n === (had ? rows.length : set.n) ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
-      <div class="f"><label for="pl-f">أول قسط</label><input class="in" type="date" id="pl-f" min="${t}" value="${had ? rows[0].date : set.first}"></div>
+      <div class="f"><label for="pl-f-b">أول قسط</label>${dateIn('pl-f', had ? rows[0].date : set.first, { q: 'pay', min: t })}</div>
       <div class="f"><label for="pl-e">كل قد إيه</label><select class="in" id="pl-e">${EVERY.map(([k, l]) => `<option value="${k}"${k === set.every ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
     <div class="plr" id="pl-r"></div>
@@ -42,7 +43,7 @@ export async function planModal(b, m, s) {
     <div class="range-msg" id="pl-m" style="margin-top:12px"></div>
     <div class="modal__acts" style="margin-top:14px"><button class="btn btn--gold" data-ok>${icon('check')}احفظي الأقساط</button>${b.plan?.length ? '<button class="btn btn--ghost" data-del style="color:var(--bad)">شيلي التقسيط</button>' : ''}<button class="btn btn--ghost" data-no>لأ</button></div>`,
   (box, done) => {
-    const paint = () => { $('#pl-r', box).innerHTML = rows.map((r, i) => `<div class="plr__i" data-i="${i}"><b>${i + 1}</b><input class="in" type="date" aria-label="ميعاد القسط ${i + 1}" value="${esc(r.date)}"><span class="money"><input class="in" inputmode="numeric" aria-label="مبلغ القسط ${i + 1}" value="${r.amount || ''}"><em>${esc(s.currency)}</em></span><button type="button" class="btn btn--ghost btn--sm btn--icon" data-x aria-label="شيلي القسط ${i + 1}"${rows.length > 1 ? '' : ' disabled'}>${icon('close')}</button></div>`).join(''); check(); };
+    const paint = () => { $('#pl-r', box).innerHTML = rows.map((r, i) => `<div class="plr__i" data-i="${i}"><b>${i + 1}</b>${dateIn('', r.date, { q: 'pay', label: `ميعاد القسط ${i + 1}` })}<span class="money"><input class="in" inputmode="numeric" aria-label="مبلغ القسط ${i + 1}" value="${r.amount || ''}"><em>${esc(s.currency)}</em></span><button type="button" class="btn btn--ghost btn--sm btn--icon" data-x aria-label="شيلي القسط ${i + 1}"${rows.length > 1 ? '' : ' disabled'}>${icon('close')}</button></div>`).join(''); check(); };
     const check = () => {
       const e = planError(rows, m.due), o = $('#pl-m', box), last = rows.map((r) => r.date).sort().at(-1), past = rows.some((r) => r.date && r.date < t);
       $('[data-ok]', box).disabled = !!e;

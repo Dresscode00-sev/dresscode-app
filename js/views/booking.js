@@ -12,6 +12,7 @@ import { printReceipt } from '../receipt.js';
 import { loadCtx, dressThumb, statusPill } from '../bookui.js';
 import { setLeave } from '../leave.js';
 import { today, addDays, fmt, rel, diffDays, overlaps, validDate, days } from '../dates.js';
+import { dateIn, setDate } from '../datefield.js';
 import { can, user } from '../auth.js';
 import { notify } from '../push.js';
 import { trashed } from '../store.js';
@@ -87,9 +88,9 @@ async function form(el, b, q, navigate) {
         <h2 class="sec">${icon('calendar')}المواعيد</h2>
         <div class="seg" id="kind" style="margin-bottom:14px"><button type="button" data-k="rent">إيجار</button><button type="button" data-k="sale">بيع</button></div>
         <div class="fgrid">
-          <div class="f f--full"><label for="event">يوم المناسبة <span class="hint">الفرح أو الخطوبة</span></label><input class="in" type="date" id="event" value="${f.event}"></div>
-          <div class="f"><label for="pickup">الاستلام</label><input class="in" type="date" id="pickup" value="${f.pickup}"></div>
-          <div class="f rent-only"><label for="ret">الرجوع</label><input class="in" type="date" id="ret" value="${f.ret || ''}"></div>
+          <div class="f f--full"><label for="event-b">يوم المناسبة <span class="hint">الفرح أو الخطوبة</span></label>${dateIn('event', f.event, { q: 'event', opt: true })}</div>
+          <div class="f"><label for="pickup-b">الاستلام</label>${dateIn('pickup', f.pickup, { q: 'pickup', ref: 'event' })}</div>
+          <div class="f rent-only"><label for="ret-b">الرجوع</label>${dateIn('ret', f.ret, { q: 'ret', ref: 'event' })}</div>
           <div class="f rent-only"><label for="clean">أيام التنظيف بعد الرجوع</label><input class="in" inputmode="numeric" id="clean" value="${f.cleanDays ?? s.cleanDays}" inputmode="numeric"></div>
         </div>
         <div class="range-msg" id="range-msg"></div>
@@ -323,8 +324,8 @@ async function form(el, b, q, navigate) {
     if (t.id === 'event') {
       f.event = v;
       if (validDate(v)) {
-        if (!touched.pickup) { f.pickup = addDays(v, -s.pickupBefore); $('#pickup', el).value = f.pickup; }
-        if (!touched.ret) { f.ret = addDays(v, s.returnAfter); $('#ret', el).value = f.ret; }
+        if (!touched.pickup) { f.pickup = addDays(v, -s.pickupBefore); setDate($('#pickup', el), f.pickup); }
+        if (!touched.ret) { f.ret = addDays(v, s.returnAfter); setDate($('#ret', el), f.ret); }
       }
     }
     if (t.id === 'pickup') { f.pickup = v; touched.pickup = true; }
@@ -348,7 +349,7 @@ async function form(el, b, q, navigate) {
 
   const blocked = () => {
     const miss = missing()[0]; if (!miss) return false;
-    const n = $('#' + miss.field, el);
+    const n = $(`#${miss.field}-b`, el) || $('#' + miss.field, el);
     toast(`ناقص: ${miss.text}`, 'bad'); shake(n.closest('.f, .search') || n); n.focus({ preventScroll: true });
     return true;
   };

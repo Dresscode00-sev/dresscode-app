@@ -17,6 +17,7 @@ function actions() {
     ['مواعيد النهارده', 'clock', 'bookings?v=today'],
     ['التقويم', 'calendar', 'bookings?v=cal'],
     ['الفساتين المتاحة', 'check', 'dresses?s=available'],
+    canAny(['money.view', 'money.count']) && ['تقفيل اليوم', 'lock', 'day'],
     can('money.view') && ['تقرير الفساتين', 'chart', 'report'],
     feat().wait && canAny(['booking.create', 'booking.edit']) && ['قايمة الانتظار', 'clock', 'bookings?v=wait'],
     can('dress.edit') && ['فساتين كتير بصورهم', 'image', 'bulk'],

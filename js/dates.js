@@ -3,6 +3,8 @@
 const pad = (n) => String(n).padStart(2, '0');
 export const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 export const today = () => iso(new Date());
+// يوم الشغل: المحل اللي بيقفل بعد نص الليل لسه في نفس اليوم لحد 5 الصبح
+export const workDay = (t = Date.now()) => iso(new Date(t - 5 * 3600e3));
 export const parse = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
 export const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);

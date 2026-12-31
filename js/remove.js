@@ -9,6 +9,7 @@ import { dressThumb, loadCtx } from './bookui.js';
 import { short } from './dates.js';
 
 const WAIT = 7000;
+export const samples = (n) => (n === 1 ? 'فستان تجريبي' : n === 2 ? 'فستانين تجريبيين' : n < 11 ? `${n} فساتين تجريبية` : `${n} فستان تجريبي`);
 const activeOf = async (id) => (await db.byIndex('bookings', 'dressId', id)).filter(isActive);
 
 async function purge(ids) {
@@ -69,11 +70,11 @@ export async function removeSamples(list, onChange) {
   for (const d of list) if (!(await activeOf(d.id)).length) free.push(d);
   if (!free.length) { toast('الفساتين التجريبية كلها عليها حجوزات شغالة', 'bad', 4000); return false; }
   const stay = list.length - free.length;
-  const ok = await modal(`<h3 class="modal__t">تمسحي ${free.length} فستان تجريبي؟</h3>
-    <p class="modal__p">دول اللي جم مع البرنامج للتجربة. الفساتين اللي ضفتيها أو عدّلتيها مش هتتلمس.${stay ? ` هيفضل ${stay} عليه حجز شغال.` : ''}</p>
+  const ok = await modal(`<h3 class="modal__t">تمسحي ${samples(free.length)}؟</h3>
+    <p class="modal__p">دول اللي جم مع البرنامج للتجربة. الفساتين اللي ضفتيها أو عدّلتيها مش هتتلمس.${stay ? ` هيفضل ${samples(stay)} عشان ${stay === 1 ? 'عليه' : 'عليهم'} حجز شغال.` : ''}</p>
     <div class="modal__acts"><button class="btn btn--danger" data-ok>${icon('trash')}امسحيهم</button><button class="btn btn--ghost" data-no>لأ</button></div>`,
   (box, done) => { $('[data-ok]', box).onclick = () => done(true); $('[data-no]', box).onclick = () => done(false); });
   if (!ok) return false;
-  drop(free, `اتمسح ${free.length} فستان تجريبي`, onChange);
+  drop(free, `${free.length === 1 ? 'اتمسح' : 'اتمسحوا'}: ${samples(free.length)}`, onChange);
   return true;
 }

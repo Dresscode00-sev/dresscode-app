@@ -1,10 +1,11 @@
 import { esc, icon, countUp, stagger, still, $ } from '../ui.js';
+import { callName } from '../names.js';
 import { dresses, STATUSES, money, settings } from '../store.js';
 import { db, onChange } from '../db.js';
 import { pubState } from '../autopub.js';
 import { allBookings, isActive, isLate, pickupMissed, syncAll, doubleBookings, moneyOut, summary } from '../bookings.js';
 import { loadCtx, rowHTML, openWA } from '../bookui.js';
-import { today, addDays, rel } from '../dates.js';
+import { today, addDays, rel, workDay } from '../dates.js';
 import { countLog, drawerCounts } from '../money.js';
 import { can, canAny, enabled, user, isOwner, seesPeople } from '../auth.js';
 import { nextInst } from '../payplan.js';
@@ -39,6 +40,8 @@ export async function render(el) {
     const me = user();
     const log = (await db.all('log')).filter((l) => !enabled() || can('money.view') || l.byId === me?.id).sort((a, b) => b.at - a.at).slice(0, 6);
     const counts = can('money.view') ? await drawerCounts() : [];
+    // آخر اليوم والدرج لسه ماتعدّش: زرار التقفيل بيطلع فوق
+    const canDay = canAny(['money.view', 'money.count']), hr = new Date().getHours(), shut = canDay && (hr >= 18 || hr < 5) && !(await db.meta('drawerCounts', [])).some((c) => c.method === s.methods[0] && workDay(c.at) === workDay());
     // مواعيد النهارده وبكرة
     const t = today(), t1 = addDays(t, 1);
     const books = (await allBookings()).filter(isActive);
@@ -80,15 +83,18 @@ export async function render(el) {
       [cloud || !!lastBk, 'نزّلي نسخة احتياطي', '#/me', owner && !cloud],
     ].filter((x) => x[3]);
     const showSteps = owner && (real === 0 || nb === 0) && steps.some((x) => !x[0]);
+    // محل لسه جديد: الخطوات فوق. أول ما يبقى فيه حجوزات، المواعيد هي اللي فوق
+    const stepsHTML = `<section class="card st start-steps"><h2 class="sec">${icon('star')}نبدأ؟ <small>${steps.filter((x) => x[0]).length} من ${steps.length}</small></h2>
+      <ol>${steps.map(([done, t, href]) => `<li class="${done ? 'is-done' : ''}">${done ? `<span class="start-steps__ok">${icon('check')}</span><s>${t}</s>` : `<a href="${href}"><span class="start-steps__n"></span>${t}<b aria-hidden="true">←</b></a>`}</li>`).join('')}</ol></section>`;
     const bkOld = !showSteps && owner && !cloud && (real || nb) && (!lastBk || Date.now() - lastBk > 7 * 864e5);
 
     el.innerHTML = `
     <section class="hero st">
       <div class="hero__t"><small>${new Date().toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })}</small>
-        <h1>${greet()}${me?.name ? `، ${esc(me.name.split(' ')[0])}` : ''}</h1><p>${line}</p></div>
+        <h1>${greet()}${me?.name ? `، ${esc(callName(me.name))}` : ''}</h1><p>${line}</p></div>
       <div class="hero__n">${[['استلام النهارده', nPick, ''], ['رجوع النهارده', nRet, ''], ['متأخر', nLate, nLate ? 'is-bad' : '']].map(([l, n, c]) => `<a href="#/bookings?v=today" class="${c}"><b data-n="${n}">0</b><span>${l}</span></a>`).join('')}</div>
     </section>
-    <nav class="quick" aria-label="حاجات سريعة">${[
+    <nav class="quick quick--home" aria-label="حاجات سريعة">${[
       can('booking.create') && ['booking/new', 'calendar', 'حجز جديد', 'is-gold'],
       can('dress.edit') && ['dress/new', 'dress', 'فستان جديد', ''],
       s.feat.qr && matchMedia('(pointer: coarse)').matches ? ['scan', 'qr', 'صوّري الكود', ''] : ['bookings?v=cal', 'clock', 'التقويم', ''],
@@ -106,22 +112,25 @@ export async function render(el) {
     ${reqs ? `<a class="callout callout--dark st bk-nag" href="#/requests"><span>${icon('bell')}</span><div><b>${reqs === 1 ? 'طلب حجز جديد من الموقع' : `${reqs} طلبات حجز جديدة من الموقع`}</b><br>راجعيها وأكدي مع العميلة قبل ما حد يسبقها.</div><span class="btn btn--gold btn--sm">افتحيها</span></a>` : ''}
     ${freeW.length ? `<a class="callout callout--dark st bk-nag" href="#/bookings?v=wait"><span>${icon('clock')}</span><div><b>${freeW.length === 1 ? `${esc(freeW[0].w.code)} فضي، و${esc(freeW[0].w.name)} مستنياه` : `${freeW.length} عميلات مستنيين فساتين فضيت`}</b><br>كلميهم قبل ما حد تاني يحجز.</div><span class="btn btn--gold btn--sm">شوفيهم</span></a>` : ''}
     ${msgBad ? `<a class="callout st bk-nag" href="#/msgs?t=bad"><span>${icon('wa')}</span><div><b>${msgBad === 1 ? 'رسالة ماوصلتش' : `${msgBad} رسايل ماوصلوش`}</b><br>غالباً الرقم غلط أو مش على واتساب.</div><span class="btn btn--dark btn--sm">شوفيها</span></a>` : ''}
-    ${showSteps ? `<section class="card st start-steps"><h2 class="sec">${icon('star')}نبدأ؟ <small>${steps.filter((x) => x[0]).length} من ${steps.length}</small></h2>
-      <ol>${steps.map(([done, t, href]) => `<li class="${done ? 'is-done' : ''}">${done ? `<span class="start-steps__ok">${icon('check')}</span><s>${t}</s>` : `<a href="${href}"><span class="start-steps__n"></span>${t}<b aria-hidden="true">←</b></a>`}</li>`).join('')}</ol></section>` : ''}
-    ${bkOld ? `<a class="callout st bk-nag" href="#/me"><span>${icon('archive')}</span><div><b>${lastBk ? `آخر نسخة احتياطي من ${Math.floor((Date.now() - lastBk) / 864e5)} يوم` : 'لسه معملتيش نسخة احتياطي'}</b><br>البيانات على الجهاز ده بس. نزّلي نسخة كل أسبوع، أو اربطي المحل بالسحابة.</div><span class="btn btn--dark btn--sm">نزّلي نسخة</span></a>` : ''}
+    ${showSteps && !books.length ? stepsHTML : ''}
 
     <section class="card st agenda agenda--gold" style="margin-bottom:22px">
       <h2 class="sec">${icon('clock')}مواعيد النهارده وبكرة <small>${books.length} حجز شغال</small></h2>
       ${agenda.length ? `<div class="agenda-grid" style="gap:10px">${agenda.map(([b, note, wa]) => rowHTML(b, bctx, { note, wa })).join('')}</div>`
         : `<p class="hint" style="margin:0">مفيش استلام ولا رجوع النهارده أو بكرة.${books.length ? '' : ' أول ما تعملي حجز هيظهر هنا.'}</p>`}
-      <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/bookings">${icon('calendar')}كل الحجوزات والتقويم</a>
+      <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/bookings">${icon('calendar')}كل الحجوزات والتقويم</a>${canDay && !shut ? ` <a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/day">${icon('lock')}تقفيل اليوم</a>` : ''}
     </section>
+
+    ${shut && books.length ? `<a class="callout callout--dark st bk-nag" href="#/day"><span>${icon('lock')}</span><div><b>هتقفلي المحل؟</b><br>دخل النهارده وعدّ الدرج وحجوزات بكرة في شاشة واحدة.</div><span class="btn btn--gold btn--sm">تقفيل اليوم</span></a>` : ''}
 
     ${inst.length ? `<section class="card st agenda" style="margin-bottom:22px" id="h-inst"><h2 class="sec">${icon('cash')}أقساط ميعادها جه <small>${inst.length}</small></h2><div class="agenda-grid" style="gap:10px">${inst.slice(0, 6).map(({ b, n }) => rowHTML(b, ictx, { note: `<b class="${n.late ? 'neg' : ''}">${money(n.amount, s.currency)}</b> · ${n.late ? `فات ميعاده ${rel(n.date)}` : rel(n.date)}`, wa: 'inst' })).join('')}</div>${inst.length > 6 ? `<p class="hint" style="margin:10px 0 0">و${inst.length - 6} تانيين.</p>` : ''}</section>` : ''}
 
     ${tk.length ? `<section class="card st" style="margin-bottom:22px"><h2 class="sec">${icon('scissors')}البروفات والتعديلات <small>${tk.length}</small></h2><div class="tks">${tk.slice(0, 8).map(({ t: x, b }) => taskHTML(x, { b, c: cust.get(b?.customerId), book: true })).join('')}</div><a class="btn btn--ghost btn--sm" style="margin-top:12px" href="#/tasks">كل البروفات والتعديلات</a></section>` : ''}
 
-    <div class="kpis">
+    ${showSteps && books.length ? stepsHTML : ''}
+    ${bkOld ? `<a class="callout st bk-nag" href="#/me"><span>${icon('archive')}</span><div><b>${lastBk ? `آخر نسخة احتياطي من ${Math.floor((Date.now() - lastBk) / 864e5)} يوم` : 'لسه معملتيش نسخة احتياطي'}</b><br>البيانات على الجهاز ده بس. نزّلي نسخة كل أسبوع، أو اربطي المحل بالسحابة.</div><span class="btn btn--dark btn--sm">نزّلي نسخة</span></a>` : ''}
+
+    <div class="kpis kpis--row">
       <a class="kpi kpi--dark st" href="#/dresses"><span>${icon('dress')}كل الفساتين</span><b data-n="${all.length}">0</b><small>${by.sold ? `منهم ${by.sold} اتباعوا` : 'في المخزن'}</small></a>
       <a class="kpi st" href="#/dresses?s=available"><span>${icon('check')}متاح دلوقتي</span><b data-n="${by.available}" style="color:var(--ok)">0</b><small>جاهز للإيجار</small></a>
       <a class="kpi st" href="#/dresses?s=booked"><span>${icon('calendar')}محجوز / مع عميلة</span><b data-n="${by.booked + by.out}" style="color:var(--goldT)">0</b><small>${by.out} مع عملاء دلوقتي</small></a>

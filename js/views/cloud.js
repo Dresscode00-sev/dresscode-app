@@ -1,6 +1,6 @@
 // السحابة: ربط البرنامج بـ Supabase عشان كل الأجهزة تبقى على نفس البيانات.
 import { esc, icon, $, toast, confirmBox, stagger } from '../ui.js';
-import { enabled, isOwner, vaultOpen, people } from '../auth.js';
+import { enabled, isOwner, vaultOpen, people, usesPassword } from '../auth.js';
 import { askPin, avatar } from '../lock.js';
 import { connected, cloudInfo, onCloud, unlink, syncNow, account } from '../cloud.js';
 import { showEntry } from '../entry.js';
@@ -59,6 +59,21 @@ const PH = {
   off: ['مش متوصلة', 'is-off'],
 };
 
+// حساب الموظفة على السيرفر لسه ماتعملش: بنقول السبب الحقيقي، مش "مستني النت" والنت شغال
+const noAcct = (u) => u.active !== false && (!u.cloud || u.cloud.stale);
+function whyWait(s) {
+  if (!isOwner()) return 'مستني صاحبة المحل';
+  if (s.phase === 'offline' || !navigator.onLine) return 'هيتعمل أول ما النت يرجع';
+  if (s.phase === 'pending' || s.phase === 'suspended') return 'مستني الموافقة على المحل';
+  if (!vaultOpen()) return usesPassword() ? 'مستني الباسورد بتاعك' : 'مستني رقمك السري';
+  return s.error ? 'ماتعملش، هيتجرب تاني' : 'بيتعمل دلوقتي';
+}
+function teamHTML(s) {
+  const ask = isOwner() && !vaultOpen() && navigator.onLine && !['offline', 'pending', 'suspended'].includes(s.phase) && people().some(noAcct);
+  return people().map((u) => `<div class="cl-mem">${avatar(u, 'ava--sm')}<b>${esc(u.name)}</b>${u.active === false ? `<span class="pill">${icon('lock')}موقوف</span>` : noAcct(u) ? `<span class="pill pill--warn">${icon('clock')}${whyWait(s)}</span>` : `<span class="pill pill--ok">${icon('check')}جاهز</span>`}</div>`).join('')
+    + (ask ? `<div class="cl-need"><span>في حسابات لسه ماتعملتش على السيرفر، والبرنامج محتاج يتأكد إنك إنتي.</span><button type="button" class="btn btn--dark btn--sm" id="cl-un">${icon('key')}${usesPassword() ? 'اكتبي الباسورد' : 'اكتبي الرقم السري'}</button></div>` : '');
+}
+
 function status(el, navigate) {
   title = 'السحابة';
   const info = cloudInfo();
@@ -70,7 +85,7 @@ function status(el, navigate) {
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('users')}حسابات السيرفر</h2>
       <p class="hint" style="margin:0">كل واحدة ليها حساب على السيرفر بنفس صلاحياتها. بيتعمل ويتحدث لوحده لما تغيّري حاجة في شاشة الموظفين.</p>
-      <div class="cl-team">${people().map((u) => `<div class="cl-mem">${avatar(u, 'ava--sm')}<b>${esc(u.name)}</b>${u.active === false ? `<span class="pill">${icon('lock')}موقوف</span>` : u.cloud && !u.cloud.stale ? `<span class="pill pill--ok">${icon('check')}جاهز</span>` : `<span class="pill pill--warn">${icon('clock')}${isOwner() ? 'هيتعمل أول ما النت يكون موجود' : 'مستني صاحبة المحل'}</span>`}</div>`).join('')}</div>
+      <div class="cl-team" id="team"></div>
     </section>
     <section class="card st stack" style="gap:10px">
       <h2 class="sec" style="margin:0">${icon('devices')}جهاز جديد؟</h2>
@@ -87,6 +102,10 @@ function status(el, navigate) {
   </div>`;
   stagger(el);
   $('#now', el).onclick = () => { syncNow(); toast('بزامن…'); };
+  $('#team', el).addEventListener('click', async (e) => {
+    if (!e.target.closest('#cl-un')) return;
+    if (await askPin('عشان حسابات الموظفين تتعمل على السيرفر')) syncNow();
+  });
   $('#un', el)?.addEventListener('click', async () => {
     if (!(await confirmBox('تفصلي الجهاز ده عن السحابة؟', 'التعديلات اللي هتتعمل عليه بعد كده مش هتوصل للأجهزة التانية.', { ok: 'افصلي' }))) return;
     await unlink();
@@ -97,11 +116,14 @@ function status(el, navigate) {
     const box = $('#state', el);
     if (!box) return;
     const [t, cls] = PH[s.phase] || PH.off;
-    const a = account();
+    const a = account(), th = teamHTML(s), team = $('#team', el);
+    if (team.dataset.h !== th) { team.innerHTML = th; team.dataset.h = th; }
+    // متزامن بس في حسابات ناقصة: مانقولش "كله"
+    const t2 = s.phase === 'synced' && people().some(noAcct) ? 'البيانات متزامنة' : t;
     box.innerHTML = `
       <div class="cl-orb ${cls}"><i></i>${icon('cloud')}</div>
       <div class="cl-state__b">
-        <b>${t}</b>
+        <b>${t2}</b>
         <small>آخر مزامنة: ${when(s.last)}${a ? ` · داخلة على السيرفر: ${esc(people().find((u) => u.id === a.staffId)?.name || '')}` : ''}</small>
         <div class="cl-nums">
           <span><b>${s.pending}</b>تعديل لسه هيترفع</span>

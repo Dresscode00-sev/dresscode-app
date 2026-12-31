@@ -64,6 +64,17 @@ export function periodTotals(pays, from, to) {
   return { list: inP, by, rev, exp, net: rev - exp, cashIn, cashOut };
 }
 
+// اللي دخل واللي خرج فعلاً في يوم، كل طريقة دفع لوحدها ("من التأمين" مش فلوس اتحركت)
+export function dayMoves(pays, day) {
+  const by = new Map();
+  for (const p of pays) {
+    const k = KIND[p.kind]; if (!k?.cash || !p.method || p.method === 'من التأمين' || dayOf(p) !== day) continue;
+    const x = by.get(p.method) || by.set(p.method, { method: p.method, in: 0, out: 0 }).get(p.method), a = Number(p.amount) || 0;
+    if (k.cash > 0) x.in = r2(x.in + a); else x.out = r2(x.out + a);
+  }
+  return [...by.values()].sort((a, b) => b.in + b.out - a.in - a.out);
+}
+
 // الأرصدة من أول ما بدأنا: فين الفلوس دلوقتي (كل طريقة دفع لوحدها) والتأمينات اللي معانا
 const r2 = (n) => Math.round(n * 100) / 100;
 export function balances(pays, methods) {

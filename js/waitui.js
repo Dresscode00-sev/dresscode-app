@@ -1,5 +1,6 @@
 // قايمة الانتظار: الكروت، نافذة التسجيل، وتنبيه "الفستان فضي وفي حد مستنيه"
 import { esc, icon, $, modal, toast, confirmBox } from './ui.js';
+import { dateIn } from './datefield.js';
 import { db } from './db.js';
 import { settings } from './store.js';
 import { fillRequest, searchCustomers } from './bookings.js';
@@ -30,7 +31,7 @@ export async function waitModal(dress, { event = '', name = '', phone = '', why 
   const r = await modal(`<h3 class="modal__t">${icon('clock')} قايمة الانتظار <span class="code">${esc(dress.code)}</span></h3>
     <p class="modal__p">${why ? `${esc(why)}. ` : ''}سجّلي العميلة، ولو الفستان فضي البرنامج هيقولك.</p>
     <div class="fgrid">
-      <div class="f f--full"><label for="wt-e">يوم المناسبة</label><input class="in" type="date" id="wt-e" min="${today()}" value="${validDate(event) ? event : ''}"></div>
+      <div class="f f--full"><label for="wt-e-b">يوم المناسبة</label>${dateIn('wt-e', event, { q: 'event', min: today() })}</div>
       <div class="f"><label for="wt-p">رقم الموبايل</label><input class="in in--ltr" type="tel" id="wt-p" inputmode="tel" autocomplete="off" placeholder="01xxxxxxxxx" value="${esc(phone)}"></div>
       <div class="f"><label for="wt-n">الاسم</label><input class="in" id="wt-n" autocomplete="off" maxlength="80" value="${esc(name)}"></div>
       <div class="f f--full"><label for="wt-o">ملاحظة <span class="hint">اختياري</span></label><input class="in" id="wt-o" maxlength="200" placeholder="مثلاً: ممكن تاخد مقاس أكبر"></div>

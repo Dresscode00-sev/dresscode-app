@@ -12,6 +12,7 @@ import { who } from './views/me.js';
 import { forgetAdmin } from './remember.js';
 import { initMotion, reveal } from './motion.js';
 import { initQuick } from './quick.js';
+import { initDates } from './datefield.js';
 import { finishTrash } from './remove.js';
 import { initSound, sound } from './sound.js';
 import { initLink } from './link.js';
@@ -26,7 +27,7 @@ import { readCode } from './qr.js';
 import { today } from './dates.js';
 import { initAutoPub } from './autopub.js';
 
-export const VERSION = '0.15.0';
+export const VERSION = '0.16.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -81,6 +82,8 @@ async function siteLink() {
 // الفلوس بتتفتح لأي حد معاه صلاحية فيها (اللي مش بتشوف الفلوس بتسجّل وتعدّ بس)
 const MONEY = ['money.view', 'money.expense', 'money.withdraw', 'money.count'];
 // perm: الصلاحية اللي لازم تبقى معاها عشان تشوف الشاشة. staff = صاحبة المحل بس
+// تقفيل اليوم: للي بتشوف الفلوس أو بتعدّ الدرج
+const DAY = ['money.view', 'money.count'];
 const NAV = [
   { id: '', label: 'الرئيسية', icon: 'home', tab: true },
   { id: 'dresses', label: 'الفساتين', icon: 'dress', tab: true },
@@ -112,6 +115,7 @@ const ROUTES = [
   [/^customers$/, () => import('./views/customers.js'), 'customer.view'],
   [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
   [/^money$/, () => import('./views/money.js'), MONEY],
+  [/^day$/, () => import('./views/day.js'), DAY],
   [/^report$/, () => import('./views/report.js'), 'money.view'],
   [/^bulk$/, () => import('./views/bulk.js'), 'dress.edit'],
   [/^staff(?:\/(new|[\w-]+))?$/, () => import('./views/staff.js'), 'staff'],
@@ -226,7 +230,7 @@ async function route(calm = false) {
   if (my !== token) return;
 
   const first = path.split('/')[0];
-  const top = { dress: 'dresses', bulk: 'dresses', accessories: 'dresses', booking: 'bookings', customer: 'customers', report: 'money' }[first] || first;
+  const top = { dress: 'dresses', bulk: 'dresses', accessories: 'dresses', booking: 'bookings', customer: 'customers', report: 'money', day: 'money' }[first] || first;
   document.querySelectorAll('#me, #me-top').forEach((b) => b.classList.toggle('is-on', first === 'me'));
   document.querySelectorAll('.navi, .tab, .more__a').forEach((a) => a.classList.toggle('is-on', a.dataset.id === top));
   $('#more')?.classList.toggle('is-on', $('#more').dataset.more.split(' ').includes(top));
@@ -327,7 +331,7 @@ async function start() {
   // شباك الويندوز بيسأل قبل ما يتقفل: في حاجة لسه متحفظتش؟
   window.dcLeaving = () => { const m = leaving(); return m ? { title: String(m.title || ''), text: String(m.text || '') } : null; };
   ripple(document.body);
-  initMotion(); initQuick(); initSound(); initLink(); initWa(); appFeel();
+  initMotion(); initQuick(); initDates(); initSound(); initLink(); initWa(); appFeel();
   await updateFirst(); // قبل أي حاجة: مفيش بيانات بتتقرا بنسخة قديمة لو فيه أحدث
   await boot();
   await initAuth();

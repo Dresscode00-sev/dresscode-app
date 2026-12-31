@@ -7,7 +7,7 @@ import { thumb } from '../images.js';
 import { can } from '../auth.js';
 import { dressSVG } from '../art.js';
 import { flip } from '../motion.js';
-import { removeDress, removeSamples } from '../remove.js';
+import { removeDress, removeSamples, samples } from '../remove.js';
 
 export const title = 'الفساتين';
 
@@ -54,7 +54,7 @@ export async function render(el) {
     $('#statuses', el).innerHTML = sts.length > 1 || state.status ? chip('status', '', 'كل الحالات') + (att || state.status === 'attention' ? chip('status', 'attention', 'محتاج متابعة', att) : '') + sts.map(([id, l, n]) => chip('status', id, l, n)).join('') : '';
     const smp = all.filter((d) => d.sample);
     $('#cnt', el).textContent = all.length ? `${all.length} فستان` : 'لسه مفيش فساتين';
-    $('#smp', el).innerHTML = smp.length && canDel ? `<div class="callout st smp"><span>${icon('info')}</span><div><b>${smp.length} فستان تجريبي</b> جم مع البرنامج عشان تجربي عليهم.</div><button type="button" class="btn btn--ghost btn--sm" id="smp-x">${icon('trash')}امسحيهم كلهم</button></div>` : '';
+    $('#smp', el).innerHTML = smp.length && canDel ? `<div class="callout st smp"><span>${icon('info')}</span><div><b>${samples(smp.length)}</b> ${smp.length === 1 ? 'جه' : 'جم'} مع البرنامج عشان تجربي عليهم.</div><button type="button" class="btn btn--ghost btn--sm" id="smp-x">${icon('trash')}امسحيهم كلهم</button></div>` : '';
   }
 
   const list = () => {

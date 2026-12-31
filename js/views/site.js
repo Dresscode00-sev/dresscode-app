@@ -1,4 +1,5 @@
 import { esc, icon, $, $$, toast, confirmBox, stagger, tabs, tabBar, askedTab } from '../ui.js';
+import { dateIn } from '../datefield.js';
 import { site, saveSite, siteUrl, normalizePhone, validPhone } from '../store.js';
 import { db } from '../db.js';
 import { publish, testConnection, downloadData, tiktokUrl } from '../publish.js';
@@ -94,7 +95,7 @@ export async function render(el) {
       <h2 class="sec" style="margin:0">شريط العروض</h2>
       <label class="toggle"><span><b>اعرضي شريط العروض</b><small>بيظهر فوق خالص في الموقع، ويختفي لوحده بعد آخر يوم</small></span><span class="sw"><input type="checkbox" id="promo-on"${s.promo.visible ? ' checked' : ''}><i></i></span></label>
       <div class="f"><label for="promo-text">كلام العرض</label><input class="in" id="promo-text" value="${esc(s.promo.text)}"></div>
-      <div class="fgrid"><div class="f"><label for="promo-from">من</label><input class="in" type="date" id="promo-from" value="${esc(s.promo.from)}"></div><div class="f"><label for="promo-to">لحد</label><input class="in" type="date" id="promo-to" value="${esc(s.promo.to)}"></div></div>
+      <div class="fgrid"><div class="f"><label for="promo-from-b">من</label>${dateIn('promo-from', s.promo.from, { q: 'promo', opt: true, label: 'العرض يبدأ' })}</div><div class="f"><label for="promo-to-b">لحد</label>${dateIn('promo-to', s.promo.to, { q: 'promo', opt: true, label: 'العرض يخلص' })}</div></div>
       <label class="toggle"><span><b>اعرضي الأسعار على الموقع</b><small>سعر الإيجار جنب كل فستان</small></span><span class="sw"><input type="checkbox" id="prices"${s.settings.showPrices ? ' checked' : ''}><i></i></span></label>
       <label class="toggle"><span><b>ستارة الافتتاح</b><small>أنيميشن الستارة أول ما الموقع يفتح</small></span><span class="sw"><input type="checkbox" id="curtain"${s.settings.introCurtain ? ' checked' : ''}><i></i></span></label>
       <label class="toggle"><span><b>اللمعة الدهبي</b><small>النجوم الصغيرة اللي بتتحرك في أول الصفحة</small></span><span class="sw"><input type="checkbox" id="sparkles"${s.settings.sparkles ? ' checked' : ''}><i></i></span></label>
