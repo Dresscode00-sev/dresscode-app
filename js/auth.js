@@ -18,7 +18,7 @@
 // صاحبة المحل بتدخل بيوزر وباسورد (u.pw = true): نفس باسورد حساب السحابة هو اللي بيقفل مفتاحها،
 // فالدخول شغال من غير نت كمان. نسخة من الباسورد مقفولة بمفتاحها العام (u.apw) عشان كود الاسترجاع يقدر يغيّره على السيرفر.
 import { db, uid, onChange, setActor } from './db.js';
-import { useAccount, newAccount, connected, call, syncWait, account, isOff, accountOk } from './cloud.js';
+import { useAccount, newAccount, connected, call, syncWait, account, isOff, accountOk, openLock, noFn } from './cloud.js';
 import { toEmail, toUser } from './remember.js';
 
 export const PERMS = [
@@ -102,6 +102,27 @@ async function openPriv(box, secret) {
   const k = await passKey(secret, unb64(box.salt), box.iter);
   return subtle.unwrapKey('pkcs8', unb64(box.data), k, { name: 'AES-GCM', iv: unb64(box.iv) }, OAEP_KEY, true, ['decrypt', 'unwrapKey']);
 }
+// إثبات إن اللي بتدخل عارفة الرقم، من غير ما الرقم نفسه يطلع من الجهاز. السيرفر بيقارنه وبيعد الغلطات
+async function proofOf(id, pin) {
+  const base = await subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return b64(await subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode('dc-proof|' + id), iterations: ITER, hash: 'SHA-256' }, base, 256));
+}
+// اللي دخلوا من الجهاز ده قبل كده: أقفالهم بس اللي بتفضل عليه (عشان الدخول من غير نت)
+const USED = 'dc.used';
+const usedHere = () => { try { return JSON.parse(localStorage.getItem(USED)) || []; } catch { return []; } };
+const markUsed = (id) => { const l = usedHere(); if (!l.includes(id)) localStorage.setItem(USED, JSON.stringify([...l, id].slice(-40))); };
+// قايمة الموظفين جاية من السيرفر من غير أقفال: القفل اللي على الجهاز بيفضل لو هو نفسه (نفس المفتاح ورقم القفل)
+export function keepLocks(value, old) {
+  if (!Array.isArray(value?.users)) return value;
+  const by = new Map((old?.users || []).map((u) => [u.id, u])), used = usedHere();
+  return { ...value, users: value.users.map((u) => {
+    const o = by.get(u.id); if (u.box || !o?.box || o.pub !== u.pub || (o.bn || 0) !== (u.bn || 0) || (u.bs && !used.includes(u.id))) return u;
+    const n = { ...u, box: o.box }; if (u.role === 'owner') for (const k of ['rec', 'acct']) if (o[k] && !u[k]) n[k] = o[k];
+    return n;
+  }) };
+}
+// موبايل موظفة: أقفال غيرها (وصاحبة المحل) مالهاش لازمة عليه
+export const dropLocks = (value, id) => (Array.isArray(value?.users) ? { ...value, users: value.users.map((u) => { if (u.id === id || (!u.bs && u.role !== 'owner')) return u; const { box, rec, acct, ph, ...r } = u; return r; }) } : value);
 const pubOf = (u) => subtle.importKey('spki', unb64(u.pub), OAEP_KEY, false, ['encrypt', 'wrapKey']);
 const grant = async (u, S) => b64(await subtle.wrapKey('raw', S, await pubOf(u), OAEP));
 async function seal(S, bytes) { const iv = rand(12); return { iv: b64(iv), data: b64(await subtle.encrypt({ name: 'AES-GCM', iv }, S, bytes)) }; }
@@ -112,8 +133,9 @@ async function newUser({ name, role, perms }, pin) {
   const u = {
     id: uid(), name: name.trim(), role, perms: role === 'owner' ? [] : [...new Set(perms)].filter((p) => ALL.includes(p)),
     active: true, createdAt: Date.now(), lastAt: null,
-    pub: b64(await subtle.exportKey('spki', pair.publicKey)), box: await lockPriv(pair.privateKey, pin), keys: {},
+    pub: b64(await subtle.exportKey('spki', pair.publicKey)), box: await lockPriv(pair.privateKey, pin), keys: {}, bn: 1,
   };
+  if (role !== 'owner') u.ph = await proofOf(u.id, pin);
   return { u, priv: pair.privateKey };
 }
 
@@ -160,6 +182,9 @@ export function can(p) {
   return me.perms.includes(p);
 }
 export const canAny = (ps) => ps.some((p) => can(p));
+// شغلها مع العميلات (نفس sees_people على السيرفر): غير كده بتشوف مواعيد الحجز وفستانه بس، من غير اسم ولا سعر
+export const PEOPLE = ['booking.create', 'booking.edit', 'booking.handover', 'booking.pay', 'booking.cancel', 'customer.view', 'customer.edit', 'customer.delete', 'customer.export', 'customer.campaign', 'money.view'];
+export const seesPeople = () => canAny(PEOPLE);
 export function must(p) { if (!can(p)) throw new Error('مش مسموح ليكي تعملي ده. اطلبي الصلاحية من صاحبة المحل.'); }
 // الخزن مفتوحة؟ (بتتقفل لما الصفحة تتعمل من الأول، والموظفة بتكتب رقمها تاني)
 export const vaultOpen = () => !!myPriv;
@@ -266,7 +291,29 @@ async function failed(id) {
 async function clearFails(id) { const all = await db.meta('pinFails', {}); if (all[id]) { delete all[id]; await db.setMeta('pinFails', all); } }
 
 class PinError extends Error {}
+// القفل مش على الجهاز، أو الرقم اتغير من جهاز تاني: السيرفر بيتأكد من الرقم وبيدّي القفل
+async function askServer(u, pin) {
+  const r = await openLock(u.id, await proofOf(u.id, pin));
+  if (r?.wait && r.left === undefined) throw Object.assign(new PinError(`استني ${r.wait} ثانية وجربي تاني`), { wait: r.wait * 1000 });
+  if (r?.left !== undefined) throw Object.assign(new PinError(r.wait ? 'الرقم غلط كذا مرة. البرنامج هيستنى شوية قبل ما تجربي تاني' : 'الرقم غلط'), { wrong: true, wait: (r.wait || 0) * 1000 });
+  if (r?.error === 'off') throw new Error('الحساب ده موقوف');
+  if (!r?.user) return null;
+  const priv = await openPriv(r.user.box, pin);
+  Object.assign(u, r.user);
+  await db.patchRemote('meta', 'staff', (m) => { const i = m.value?.users?.findIndex((y) => y.id === u.id) ?? -1; if (i >= 0) m.value.users[i] = { ...m.value.users[i], ...r.user }; return m; });
+  return priv;
+}
 async function checkPin(u, pin, box = u.box, key = u.id) {
+  const online = connected() && navigator.onLine, mine = key === u.id && u.role !== 'owner';
+  if (!box) {
+    if (!mine) throw Object.assign(new PinError(online ? 'الباسورد غلط' : 'الجهاز ده محتاج نت عشان تدخلي منه'), { wrong: true });
+    if (!connected()) throw new Error('الحساب ده محتاج رقم سري جديد. صاحبة المحل تعمله من صفحة الموظفين');
+    if (!online) throw new Error('أول دخول ليكي من الجهاز ده محتاج نت');
+    const w = await waitFor(key); if (w) throw Object.assign(new PinError(`استني ${Math.ceil(w / 1000)} ثانية وجربي تاني`), { wait: w });
+    const priv = await askServer(u, pin);
+    if (!priv) throw new Error('مقدرتش أتأكد من الرقم. صاحبة المحل تدخل مرة من جهازها والنت شغال، وجربي تاني');
+    await clearFails(key); return priv;
+  }
   const word = u.pw && box === u.box ? 'الباسورد غلط' : 'الرقم غلط';
   const w = await waitFor(key);
   if (w) throw Object.assign(new PinError(`استني ${Math.ceil(w / 1000)} ثانية وجربي تاني`), { wait: w });
@@ -275,6 +322,8 @@ async function checkPin(u, pin, box = u.box, key = u.id) {
     await clearFails(key);
     return priv;
   } catch {
+    // يمكن الرقم اتغير من جهاز تاني والجهاز ده لسه مايعرفش
+    if (mine && u.bs && online) { const p = await askServer(u, pin).catch(() => null); if (p) { await clearFails(key); return p; } }
     const f = await failed(key);
     const left = MAX_TRIES - f.n;
     throw Object.assign(new PinError(f.until ? `غلط ${f.n} مرات. البرنامج هيستنى شوية قبل ما تجربي تاني` : left === 1 ? `${word}. فاضل محاولة واحدة` : `${word}. فاضل ${left} محاولات`), { wrong: true, wait: f.until ? f.until - Date.now() : 0 });
@@ -316,7 +365,22 @@ export async function login(id, pin) {
     const pw = u.cloud.sec ? dec.decode(await subtle.decrypt(OAEP, priv, unb64(u.cloud.sec))) : '';
     if (!pw || !(await accountOk(u.cloud.email, pw, u.cloud.uid))) throw new Error('الحساب ده صاحبة المحل وقفته أو غيّرت رقمه. لو رجع شغال، ادخلي والنت شغال');
   }
+  markUsed(u.id);
   await enter(u, priv, `دخول: ${u.name}`);
+  if (u.role !== 'owner' && !u.bs && connected()) moveLock(u, pin).catch(() => {});
+}
+// موظفة من قبل التحديث: قفلها لسه في القايمة اللي بتنزل على الأجهزة، فبيتنقل للسيرفر مع أول دخول
+async function moveLock(u, pin) {
+  const ph = await proofOf(u.id, pin);
+  for (let i = 0; i < 20 && me?.id === u.id; i++) {
+    if (account()?.staffId === u.id) { await setLock(u.box, ph); return; }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+async function setLock(box, ph) {
+  const id = me.id, bn = await call(null, 'set_my_lock', { p_box: box, p_proof: ph });
+  await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === id); if (x) { Object.assign(x, { box, bn, bs: true }); delete x.ph; } return r; });
+  if (me?.id === id) { Object.assign(me, { box, bn, bs: true }); const x = people().find((y) => y.id === id); if (x) Object.assign(x, { box, bn, bs: true }); }
 }
 async function enter(u, priv, text) {
   me = u;
@@ -338,6 +402,8 @@ export const isOwnerId = (id) => !!owner()?.acctEmail && owner().acctEmail === t
 export async function loginAccount(id, password) {
   const o = owner();
   if (!o || !isOwnerId(id)) throw new Error('اليوزر ده مش بتاع المحل اللي على الجهاز');
+  // قفل صاحبة المحل مابينزلش على أجهزة الموظفين: بيتجاب بالباسورد والنت (refreshOwner)
+  if (!o.box && !o.acct) throw Object.assign(new Error(navigator.onLine ? 'الباسورد غلط' : 'الجهاز ده محتاج نت عشان تدخلي منه'), { wrong: true });
   if (o.pw) return login(o.id, password);
   // حساب قديم كان برقم سري: مفتاحها مقفول كمان بباسورد الحساب، فبيتحول للباسورد من دلوقتي
   if (!o.acct) throw new Error('ادخلي برقمك السري الأول');
@@ -349,6 +415,7 @@ export async function loginAccount(id, password) {
 }
 async function putPassword(o, priv, email, password) {
   o.box = await lockPriv(priv, password);
+  o.bn = (o.bn || 0) + 1; markUsed(o.id);
   o.pw = true; o.acctEmail = toEmail(email); o.apw = await sealFor(o, password);
   delete o.acct;
 }
@@ -369,7 +436,7 @@ export async function setPendingShop(name) { if (!me) return; await edit(() => {
 // نسيت الباسورد: الكود بيفتح مفتاحها، وchange بيغيّر الباسورد على السيرفر الأول (القديم، الجديد)
 export async function recoverPassword(code, password, change) {
   const o = owner();
-  if (!o?.rec) throw new Error('مفيش كود استرجاع');
+  if (!o?.rec) throw new Error('الكود مابيشتغلش من الجهاز ده. جربيه من جهاز بتدخلي منه بنفسك');
   let priv;
   try { priv = await checkPin(o, normCode(code), o.rec, 'recovery'); }
   catch (e) { throw Object.assign(e, { message: e.message.replace('الرقم غلط', 'الكود غلط') }); }
@@ -397,7 +464,7 @@ async function keepDo(mode, fn) {
   try { return await new Promise((res, rej) => { const q = fn(s); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } finally { d.close(); }
 }
 export async function loadKept() { kept = await keepDo('readonly', (s) => s.get('me')).catch(() => null) || null; }
-export const canResume = () => { const o = owner(); return !!kept && !!o?.pw && activePeople().length === 1 && kept.id === o.id && kept.box === o.box.data; };
+export const canResume = () => { const o = owner(); return !!kept && !!o?.pw && activePeople().length === 1 && kept.id === o.id && kept.box === o.box?.data; };
 export async function keepMe() {
   if (!me?.pw || !myPriv || activePeople().length > 1) return;
   const key = await subtle.generateKey(AES, false, ['wrapKey', 'unwrapKey']), iv = rand(12);
@@ -429,7 +496,7 @@ export async function mySecret() {
 export async function setCloud(id, cloud) {
   await edit(() => { const u = people().find((x) => x.id === id); if (u) u.cloud = cloud; });
 }
-export const dropClouds = () => edit(() => { for (const u of people()) delete u.cloud; });
+export const dropClouds = () => edit(() => { for (const u of people()) { delete u.cloud; delete u.bs; } });
 
 // بعد ما الصفحة تتعمل من الأول: نفس الموظفة بتكتب رقمها تاني عشان تفتح الخزن
 export async function unlock(pin) {
@@ -470,8 +537,8 @@ export async function setupOwner(name, pin, account = null) {
 export const announce = () => fire();
 
 async function newBox(priv, newPin) {
-  await edit(async () => { owner().box = await lockPriv(priv, newPin); });
-  me = owner(); await openVault(priv);
+  await edit(async () => { const o = owner(); o.box = await lockPriv(priv, newPin); o.bn = (o.bn || 0) + 1; });
+  me = owner(); markUsed(me.id); await openVault(priv);
   await sawIn(me); remember();
 }
 // نسيت الرقم السري: كود الاسترجاع بيفتح المفتاح الخاص، ونعمل رقم جديد
@@ -491,7 +558,7 @@ const owner = () => people().find((x) => x.role === 'owner');
 export const acctRecovery = () => toUser(owner()?.acctEmail || '');
 export async function bindAccount(email, password) {
   needOwner();
-  await edit(async () => { me.acct = await lockPriv(myPriv, acctSecret(email, password)); me.acctEmail = toEmail(email); });
+  await edit(async () => { me.bn = (me.bn || 0) + 1; me.acct = await lockPriv(myPriv, acctSecret(email, password)); me.acctEmail = toEmail(email); });
   await audit(me.id, 'الاسترجاع اتربط بحساب المحل');
 }
 export async function recoverWithAccount(email, password, newPin) {
@@ -508,7 +575,7 @@ export async function recoverWithAccount(email, password, newPin) {
 export async function newRecoveryCode() {
   needOwner();
   const code = recoveryCode();
-  await edit(async () => { me.rec = await lockPriv(myPriv, normCode(code)); });
+  await edit(async () => { me.bn = (me.bn || 0) + 1; me.rec = await lockPriv(myPriv, normCode(code)); });
   await audit(me.id, 'كود استرجاع جديد (القديم مبقاش شغال)');
   return code;
 }
@@ -520,10 +587,15 @@ export async function changeMyPin(oldPin, newPin) {
     // شباك تاني على الجهاز ممكن يكون داخل بحساب حد تاني: القفل كان هيتكتب عليه هو
     await syncWait().catch(() => {});
     if (account()?.staffId !== me.id) throw new Error('الجهاز لسه بيدخل بحسابك على السيرفر. جربي تاني بعد ثواني');
-    await call(null, 'set_my_box', { p_box: box });
-    await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === me.id); if (x) x.box = box; return r; });
-    me.box = box;
-  } else await edit(() => { me.box = box; });
+    try { await setLock(box, await proofOf(me.id, newPin)); }
+    catch (e) {
+      if (!noFn(e)) throw e;
+      // السيرفر لسه ماخدش تحديث الأقفال
+      await call(null, 'set_my_box', { p_box: box });
+      await db.patchRemote('meta', 'staff', (r) => { const x = r.value?.users?.find((y) => y.id === me.id); if (x) x.box = box; return r; });
+      me.box = box;
+    }
+  } else { const ph = me.role === 'owner' ? null : await proofOf(me.id, newPin); await edit(() => { me.box = box; me.bn = (me.bn || 0) + 1; if (ph) me.ph = ph; }); }
   await audit(me.id, `غيّرت رقمها السري: ${me.name}`);
 }
 
@@ -577,7 +649,7 @@ async function resetOne(id, pin) {
   if (!u || u.role === 'owner') throw new Error('الحساب ده مش موجود');
   const pair = await subtle.generateKey(RSA, true, ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']);
   u.pub = b64(await subtle.exportKey('spki', pair.publicKey));
-  u.box = await lockPriv(pair.privateKey, pin);
+  u.box = await lockPriv(pair.privateKey, pin); u.bn = (u.bn || 0) + 1; u.ph = await proofOf(u.id, pin); delete u.bs;
   u.keys = {};
   for (const sc of scopesOf(u)) u.keys[sc] = await grant(u, scope[sc]);
   // باسورد السحابة القديم كان مقفول بالمفتاح القديم: بيتعمل حساب سحابة جديد ليها، وينزل مع الرقم الجديد في مرة واحدة

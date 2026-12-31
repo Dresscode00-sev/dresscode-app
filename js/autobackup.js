@@ -4,7 +4,7 @@
 import { $, esc, icon, modal, toast } from './ui.js';
 import { db } from './db.js';
 import { makeBackup, keyFrom } from './backup.js';
-import { isOwner, enabled, user } from './auth.js';
+import { isOwner, enabled, user, can } from './auth.js';
 import { connected } from './cloud.js';
 import { today, iso } from './dates.js';
 
@@ -18,6 +18,9 @@ export async function abRun(force = false) {
   const c = await get();
   if (!sh || !c?.on || running || (enabled() && !user())) return null;
   if (!force && c.last && iso(new Date(c.last)) === today()) return null;
+  // موظفة مابتشوفش كل حاجة: النسخة بتتاخد، بس اليوم مابيتحسبش غير لما صاحبة المحل تدخل وتتاخد كاملة
+  const part = enabled() && connected() && !can('money.view');
+  if (!force && part && c.part && iso(new Date(c.part)) === today()) return null;
   if (!force && c.tryAt && Date.now() - c.tryAt < 30 * 60e3) return null; // فشلت: تاني محاولة بعد نص ساعة
   running = true;
   try {
@@ -25,7 +28,7 @@ export async function abRun(force = false) {
     const big = (await db.all('photos')).reduce((n, p) => n + (p.original?.size || 0) + Object.values(p.versions || {}).reduce((m, v) => m + (v?.size || 0), 0), 0);
     const blob = await makeBackup(null, { shop: c.shop || '', ready: { key: c.key, salt: c.salt }, light: big > 150e6 });
     const r = await sh.save({ data: new Uint8Array(await blob.arrayBuffer()), keep: c.keep });
-    await put({ ...(await get()), ...(r?.error ? { err: r.error, tryAt: Date.now() } : { err: '', last: Date.now(), tryAt: 0 }) });
+    await put({ ...(await get()), ...(r?.error ? { err: r.error, tryAt: Date.now() } : part ? { err: '', part: Date.now(), tryAt: 0 } : { err: '', last: Date.now(), tryAt: 0 }) });
     if (!r?.error && !connected()) await db.setMeta('lastBackup', Date.now());
     return r;
   } catch (e) { await put({ ...(await get()), err: e.message, tryAt: Date.now() }); return { error: e.message }; } finally { running = false; }

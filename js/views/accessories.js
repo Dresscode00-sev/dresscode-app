@@ -3,19 +3,19 @@ import { esc, icon, $, stagger, still, modal, toast, confirmBox } from '../ui.js
 import { db, onChange } from '../db.js';
 import { accessories, saveAcc, deleteAcc, freeOf, missingOf, settleMissing, ACC_TYPES } from '../acc.js';
 import { settings, money, num } from '../store.js';
-import { can } from '../auth.js';
+import { can, seesPeople } from '../auth.js';
 import { today } from '../dates.js';
 
 export const title = 'الإكسسوارات';
 export async function render(el) {
   const s = await settings(), edit = can('dress.edit');
   let list = [], bs = [], cs = new Map();
-  const load = async () => { [list, bs] = await Promise.all([accessories(), db.all('bookings')]); cs = new Map((await db.all('customers')).map((c) => [c.id, c])); };
+  const load = async () => { [list, bs] = await Promise.all([accessories(), db.all('bookings')]); cs = new Map(seesPeople() ? (await db.all('customers')).map((c) => [c.id, c]) : []); };
   function paint() {
     const miss = bs.flatMap((b) => (b.acc || []).map((a) => ({ b, a, n: missingOf(b, a) })).filter((x) => x.n));
     el.innerHTML = `<a class="crumb" href="#/dresses">${icon('back')}الفساتين</a>
     <div class="head"><div><h1>الإكسسوارات</h1><p>بتتحجز مع الفستان، والبرنامج مابيسمحش بأكتر من الموجود في نفس الأيام.</p></div>${edit ? `<div class="head__acts"><button class="btn btn--gold" data-new>${icon('plus')}إكسسوار جديد</button></div>` : ''}</div>
-    ${miss.length ? `<section class="card st" style="margin-bottom:16px"><h2 class="sec">${icon('alert')}ناقص من حجوزات رجعت <small>${miss.length}</small></h2><div class="tks">${miss.map(({ b, a, n }) => `<div class="tk tk--late"><span class="tk__ic">${icon('crown')}</span><div class="tk__b"><b>${esc(a.name)}${n > 1 ? ` × ${n}` : ''}</b><small><a href="#/booking/${b.id}">حجز #${b.no}</a><i>·</i>${esc(cs.get(b.customerId)?.name || '')}</small></div>
+    ${miss.length ? `<section class="card st" style="margin-bottom:16px"><h2 class="sec">${icon('alert')}ناقص من حجوزات رجعت <small>${miss.length}</small></h2><div class="tks">${miss.map(({ b, a, n }) => `<div class="tk tk--late"><span class="tk__ic">${icon('crown')}</span><div class="tk__b"><b>${esc(a.name)}${n > 1 ? ` × ${n}` : ''}</b><small>${seesPeople() ? `<a href="#/booking/${b.id}">حجز #${b.no}</a><i>·</i>${esc(cs.get(b.customerId)?.name || '')}` : `حجز #${b.no}`}</small></div>
       <span class="tk__acts">${can('booking.handover') ? `<button class="btn btn--ghost btn--sm" data-found="${b.id}|${esc(a.id)}">اتلاقى</button>` : ''}${edit && can('booking.handover') ? `<button class="btn btn--ghost btn--sm" data-gone="${b.id}|${esc(a.id)}">شيليه من العدد</button>` : ''}</span></div>`).join('')}</div></section>` : ''}
     ${list.length ? `<div class="accs">${list.map((a) => { const f = freeOf(bs, a, today(), today()); return `<${edit ? 'button type="button"' : 'div'} class="acc st" data-a="${esc(a.id)}"><span class="acc__ic">${icon('crown')}</span><span class="acc__b"><b>${esc(a.name)}</b><small>${esc(a.type || '')}${a.price ? ` · ${money(a.price, s.currency)}` : ' · مع الفستان'}</small></span><span class="acc__n${f ? '' : ' is-0'}"><b>${f}</b><small>فاضي من ${a.qty}</small></span></${edit ? 'button' : 'div'}>`; }).join('')}</div>`
       : `<div class="empty st">${icon('crown')}<p>ضيفي الطرح والتيجان والجيبونات بعددهم، وهيظهروا وإنتي بتعملي الحجز.</p>${edit ? `<button class="btn btn--dark" data-new>${icon('plus')}أول إكسسوار</button>` : ''}</div>`}`;

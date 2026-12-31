@@ -6,14 +6,14 @@ import { dressSVG } from './art.js';
 import { BSTATUS, isLate, pickupMissed, paymentsOf, summary, fillTemplate } from './bookings.js';
 import { sendWA } from './wa.js';
 import { short, rel, today } from './dates.js';
-import { can } from './auth.js';
+import { can, seesPeople } from './auth.js';
 import { validPhone, normalizePhone } from './store.js';
 
 // كل اللي الشاشة محتاجاه مرة واحدة: الفساتين والعملاء وصور الغلاف
 export async function loadCtx() {
   const [ds, cs] = await Promise.all([db.all('dresses'), db.all('customers')]);
   const dresses = new Map(ds.map((d) => [d.id, d]));
-  const customers = new Map(cs.map((c) => [c.id, c]));
+  const customers = new Map(seesPeople() ? cs.map((c) => [c.id, c]) : []);
   const covers = new Map();
   await Promise.all(ds.filter((d) => d.photos?.length).map(async (d) => { const p = await db.get('photos', d.photos[0]); if (p) covers.set(d.id, p); }));
   return { dresses, customers, covers, urls: [] };
@@ -43,7 +43,7 @@ export function rowHTML(b, ctx, { note = '', wa = '' } = {}) {
   return `<article class="brow st${isLate(b) ? ' is-late' : ''}">
     <div class="brow__img">${dressThumb(d, ctx)}</div>
     <div class="brow__b">
-      <a class="brow__a" href="#/booking/${b.id}"><b class="code">${esc(b.dressCode)}</b> <span>${esc(c?.name || 'من غير اسم')}</span></a>
+      ${seesPeople() ? `<a class="brow__a" href="#/booking/${b.id}"><b class="code">${esc(b.dressCode)}</b> <span>${esc(c?.name || 'من غير اسم')}</span></a>` : `<a class="brow__a" href="#/dress/${b.dressId}"><b class="code">${esc(b.dressCode)}</b> <span>${esc(d?.name || d?.type || '')}</span></a>`}
       <div class="brow__m">${icon('calendar')}<span>${dates}${b.event ? ` · المناسبة ${short(b.event)}` : ''}</span></div>
     </div>
     <div class="brow__e">

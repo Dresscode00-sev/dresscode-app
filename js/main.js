@@ -1,7 +1,7 @@
 // قلب البرنامج: القايمة، التنقل بين الشاشات، القفل والصلاحيات، والتحديث التلقائي.
 import { $, esc, icon, ripple, reduced, modal, toast } from './ui.js';
 import { boot } from './store.js';
-import { initAuth, enabled, user, people, activePeople, usesPassword, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
+import { initAuth, enabled, user, people, activePeople, usesPassword, PEOPLE, signedIn, can, canAny, onAuth, lock, startIdle } from './auth.js';
 import { leaving, askLeave, setLeave } from './leave.js';
 import { showLock, closeLock, avatar, changePinModal } from './lock.js';
 import { showEntry, closeEntry, entryOpen } from './entry.js';
@@ -26,7 +26,7 @@ import { readCode } from './qr.js';
 import { today } from './dates.js';
 import { initAutoPub } from './autopub.js';
 
-export const VERSION = '0.14.0';
+export const VERSION = '0.15.0';
 
 // حالة المزامنة تحت في القايمة
 const SYNC = {
@@ -108,7 +108,7 @@ const ROUTES = [
   [/^settings$/, () => import('./views/settings.js')],
   [/^bookings$/, () => import('./views/bookings.js')],
   [/^booking\/(new)$/, () => import('./views/booking.js'), 'booking.create'],
-  [/^booking\/([\w-]+)$/, () => import('./views/booking.js')],
+  [/^booking\/([\w-]+)$/, () => import('./views/booking.js'), PEOPLE],
   [/^customers$/, () => import('./views/customers.js'), 'customer.view'],
   [/^customer\/([\w-]+)$/, () => import('./views/customer.js'), 'customer.view'],
   [/^money$/, () => import('./views/money.js'), MONEY],

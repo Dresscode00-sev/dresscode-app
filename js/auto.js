@@ -11,7 +11,7 @@ import { fillTemplate, fillRequest, summary, TEMPLATE_LABELS } from './bookings.
 import { AUTO_KINDS, dueToday, occurrences, coveredBy, needs } from './plan.js';
 import { isOpen } from './tasks.js';
 import { connected, pulledLately, onCloud } from './cloud.js';
-import { enabled, user, can } from './auth.js';
+import { enabled, user, can, seesPeople } from './auth.js';
 import { today, rel, iso } from './dates.js';
 import { waOn, canQueue, queueMsg, dropMsgs, waIds, waReady, onWaResult, onWa } from './wa.js';
 import { DEV } from './dev.js';
@@ -56,6 +56,8 @@ async function cycle() {
     if (!canQueue() || (enabled() && !user())) return;
     // الطابور الأول وبعدين السجلات: رسالة اتبعتت بين الاتنين ماتبانش إنها ضاعت
     await pull();
+    // اللي داخلة مابتشوفش العميلات: الحجوزات عندها مختصرة، فالطابور بيفضل زي ما هو ومابيتراجعش ببيانات ناقصة
+    if (!seesPeople()) return;
     const ids = new Set(await waIds());
     const s = await settings(), a = s.auto, D = await data();
     const mine = [...D.msgs.values()].filter((m) => m.st === 'queued' && m.dev === DEV);

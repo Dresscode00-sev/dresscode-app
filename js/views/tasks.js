@@ -3,7 +3,7 @@ import { esc, icon, $, $$, stagger, still } from '../ui.js';
 import { db, onChange } from '../db.js';
 import { openTasks, dayGroup, sortTasks } from '../tasks.js';
 import { taskHTML, taskClick } from '../taskui.js';
-import { user, enabled } from '../auth.js';
+import { user, enabled, seesPeople } from '../auth.js';
 
 export const title = 'البروفات والتعديلات';
 const GROUPS = [['late', 'متأخر'], ['today', 'النهارده'], ['tomorrow', 'بكرة'], ['week', 'الأسبوع ده'], ['later', 'بعد كده'], ['none', 'من غير ميعاد']];
@@ -12,7 +12,7 @@ export async function render(el) {
   let kind = '', mine = false, rows = [], cs = new Map(), done = [];
   async function load() {
     rows = await openTasks();
-    cs = new Map((await db.all('customers')).map((c) => [c.id, c]));
+    cs = new Map(seesPeople() ? (await db.all('customers')).map((c) => [c.id, c]) : []);
     const bs = new Map((await db.all('bookings')).map((b) => [b.id, b]));
     done = sortTasks((await db.all('tasks')).filter((t) => t.done && Date.now() - t.done < 7 * 864e5)).sort((a, b) => b.done - a.done).slice(0, 15).map((t) => ({ t, b: bs.get(t.bookingId) || null }));
   }

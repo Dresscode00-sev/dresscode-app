@@ -1,7 +1,7 @@
 // شكل البروفة والتعديل: السطر اللي بيظهر في كل الشاشات، ونافذة الإضافة والتعديل.
 import { esc, icon, $, modal, toast, confirmBox } from './ui.js';
 import { db } from './db.js';
-import { can, activePeople, user, enabled } from './auth.js';
+import { can, activePeople, user, enabled, seesPeople } from './auth.js';
 import { canTask, saveTask, deleteTask, doneTask, timeLabel, dayGroup } from './tasks.js';
 import { today, addDays, rel, fmt, short, validDate } from './dates.js';
 
@@ -11,7 +11,7 @@ export function taskHTML(t, { b = null, c = null, code = '', book = false } = {}
   const name = c?.name || '';
   const main = fit ? `بروفة${book && name ? ` ${esc(name)}` : ''}` : esc(t.text || 'تعديل');
   const when = t.done ? `خلص ${rel(new Date(t.done).toLocaleDateString('en-CA'))}` : t.date ? `${fit ? '' : 'لازم يخلص '}${rel(t.date)}${t.time ? ' · ' + timeLabel(t.time) : ''}` : 'من غير ميعاد';
-  const sub = [book && (b ? `<a href="#/booking/${b.id}">${esc(code || b.dressCode)} · حجز #${b.no}</a>` : `<a href="#/dress/${esc(t.dressId)}">${esc(code || t.code || '')} · تصليح</a>`), !fit && book && name ? esc(name) : '', fit && t.text ? esc(t.text) : '', t.whoName ? `${icon('user')}${esc(t.whoName)}` : ''].filter(Boolean);
+  const sub = [book && (b ? `<a href="${seesPeople() ? `#/booking/${b.id}` : `#/dress/${esc(b.dressId)}`}">${esc(code || b.dressCode)} · حجز #${b.no}</a>` : `<a href="#/dress/${esc(t.dressId)}">${esc(code || t.code || '')} · تصليح</a>`), !fit && book && name ? esc(name) : '', fit && t.text ? esc(t.text) : '', t.whoName ? `${icon('user')}${esc(t.whoName)}` : ''].filter(Boolean);
   return `<div class="tk tk--${g}" data-t="${esc(t.id)}">
     <button type="button" class="tk__ok" data-tdone aria-pressed="${!!t.done}" aria-label="${t.done ? 'رجّعيها مفتوحة' : fit ? 'البروفة تمت' : 'التعديل خلص'}"${canTask() ? '' : ' disabled'}>${icon('check')}</button>
     <span class="tk__ic">${icon(fit ? 'clock' : 'scissors')}</span>

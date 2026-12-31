@@ -124,6 +124,18 @@ export async function accountOk(email, password, uid) {
     offMark(uid, false); return true;
   } catch { return false; }
 }
+// إثبات الرقم السري للسيرفر قبل الدخول (auth.js). null = السيرفر مايعرفش القفل ده
+export async function openLock(id, proof) {
+  await client();
+  const ask = sb.rpc('open_lock', { p_shop: cfg.shopId, p_staff: id, p_proof: proof }), { data, error } = await Promise.race([ask, new Promise((r) => setTimeout(r, 12000, { error: { message: 'timeout' } }))]);
+  if (error) { if (noFn(error)) return null; throw new Error(/timeout/.test(error.message) ? 'السيرفر مش بيرد. جربي تاني' : msg(error)); }
+  return data?.error === 'none' ? null : data;
+}
+// السيرفر لسه ماخدش التحديث (الدالة مش موجودة)
+export const noFn = (e) => e?.code === 'PGRST202' || e?.code === '42883' || /Could not find the function|does not exist/i.test(e?.message || '');
+// اللي الحساب ده بيشوفه (نفس قواعد السيرفر). '*' = كل حاجة
+const seesOf = (a) => (a.role === 'owner' ? ['*'] : [A.PEOPLE.some((p) => a.perms.includes(p)) && 'ppl', a.perms.includes('money.view') && 'money', a.perms.includes('customer.campaign') && 'camp', a.perms.includes('money.count') && 'count', a.perms.includes('settings') && 'set', (a.perms.includes('id.add') || a.perms.includes('id.view')) && 'ids'].filter(Boolean));
+const covers = (x, y) => !!x && (x.includes('*') || y.every((k) => x.includes(k)));
 const readsCost = (a) => a && (a.role === 'owner' || a.perms.includes('dress.cost'));
 
 // ---------- الصور ----------
@@ -202,6 +214,7 @@ async function toRows(store, id, rec, cost = true) {
 async function fromRow(store, id, d) {
   if (store === 'meta') {
     let value = d?.value ?? null;
+    if (id === 'staff') value = A.keepLocks(value, (await db.get('meta', 'staff'))?.value);
     if (id === 'visitPhoto' && value) value = unpackPhoto(value, (await db.get('meta', 'visitPhoto'))?.value);
     return { key: id, value };
   }
@@ -211,6 +224,12 @@ async function fromRow(store, id, d) {
     const cost = id in (cfg.costs || {}) ? cfg.costs[id] : old?.cost ?? null;
     if (cfg.costs) delete cfg.costs[id];
     return { ...d, cost };
+  }
+  if (store === 'bookings' && d?.lite) {
+    // نسخة مختصرة (اللي داخلة مابتشوفش العميلات): مابتمسحش الاسم والسعر من على جهاز المحل المشترك
+    const old = await db.get('bookings', id);
+    if (old && !old.lite) { const { lite, ...r } = d; return { ...old, ...r }; }
+    return d;
   }
   if (store === 'idcards') {
     const old = await db.get('idcards', id);
@@ -236,6 +255,7 @@ async function revert(it, rec, uid) {
   const data = await serverRow(it.store, it.id);
   // "مفيش سطر" ممكن معناها إن الحساب اتغير أو وقف في النص، مش إن السجل مش موجود: لازم نتأكد قبل ما نمسح حاجة
   if (!(await sameUser(uid)) || !(await whoami())) throw stop('الحساب اتغير والتعديلات بتترفع. هتكمل لوحدها');
+  if (!data && acct.role !== 'owner') forgetOthers(); // يمكن السطر موجود بس مش من اللي بتشوفه: الحساب اللي بعدها بيجيب كل حاجة من الأول
   if (!data && !rec) { await db.settle(it); return; } // اتضاف واتمسح قبل ما يترفع أصلاً
   const back = data && !data.deleted ? await fromRow(it.store, it.id, data.data) : it.store === 'meta' ? undefined : null;
   await db.settle(it, back);
@@ -265,9 +285,14 @@ async function write(rows, main, seq) {
 const CHILD = { dresses: ['photos', 'dressId'], customers: ['idcards', 'customerId'] };
 async function refused(it, box, skip) {
   const [child, key] = CHILD[it.store];
-  const { data, error } = await sb.from('records').select('data').eq('shop_id', cfg.shopId).eq('store', 'bookings').eq('deleted', false).eq('data->>' + key, it.id).limit(300);
-  if (error) throw error;
-  if (!data.some((r) => it.store === 'customers' || ['reserved', 'out'].includes(r.data?.status))) return false;
+  // السيرفر هو اللي بيقول: اللي بتمسح ممكن ماتكونش بتشوف الحجوزات
+  const q = await sb.rpc('is_booked', { p_store: it.store, p_id: it.id });
+  if (q.error && !noFn(q.error)) throw q.error;
+  if (q.error) {
+    const { data, error } = await sb.from('records').select('data').eq('shop_id', cfg.shopId).eq('store', 'bookings').eq('deleted', false).eq('data->>' + key, it.id).limit(300);
+    if (error) throw error;
+    if (!data.some((r) => it.store === 'customers' || ['reserved', 'out'].includes(r.data?.status))) return false;
+  } else if (!q.data) return false;
   const old = await serverRow(it.store, it.id);
   if (!old || old.deleted) return false;
   await db.settle(it, await fromRow(it.store, it.id, old.data)); db.changed(it.store);
@@ -302,6 +327,7 @@ async function merged(it, rec) {
   const seq = remote ? remote.seq : null;
   if (!remote) return { rows: await toRows(it.store, it.id, rec, cost), rec, seq };
   if (it.store === 'meta') {
+    if (it.id === 'staff' && remote.data?.value) remote.data = { ...remote.data, value: A.keepLocks(remote.data.value, rec.value) };
     if (remote.deleted) return { rows: await toRows('meta', it.id, rec), rec, seq };
     // الخزنة مابتتدمجش خانة خانة: مفتاح من هنا على قفل من هناك = صور بطايق مابتفتحش
     if (it.id === 'vault' && base?.value && rec.value && remote.data?.value && !sameVal(remote.data.value, base.value)) {
@@ -430,23 +456,55 @@ async function retryMissed(touched) {
   for (const k of Object.keys(list)) {
     if (list[k] > 30 && Date.now() - (cfg.missAt || 0) < 10 * 60e3) continue;
     const i = k.indexOf(':'), store = k.slice(0, i), id = k.slice(i + 1);
-    try { const r = await serverRow(store, id); if (r) await apply(r, touched); delete list[k]; ch = true; }
+    try { const [r] = await rows({ id, store, from: 0, n: 1 }); if (r) await apply(r, touched); delete list[k]; ch = true; }
     catch (e) { if (netErr(e)) throw e; if (++list[k] > 30) { late = true; if (store === 'idcards' && /not.?found|404/i.test(`${e.message} ${e.status} ${e.statusCode}`)) delete list[k]; } ch = true; }
   }
   if (late) { cfg.missAt = Date.now(); tell('في بيانات مش راضية تتحفظ على الجهاز ده (غالباً مساحته مليانة). فضّي مساحة، وهتكمل لوحدها'); }
   if (ch) { cfg.missed = list; await save(); }
 }
+// السطور اللي الحساب ده بيشوفها، من السيرفر (pull_records بتختصر اللي محتاج يتختصر)
+async function rows({ from, store = null, id = null, n = 300 }) {
+  const { data, error } = await sb.rpc('pull_records', { p_after: from, p_store: store, p_id: id, p_limit: n });
+  if (!error) return data || [];
+  if (!noFn(error)) throw error;
+  let q = sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).gt('seq', from).order('seq').limit(n);
+  if (store) q = q.eq('store', store); if (id) q = q.eq('id', id);
+  const r = await q; if (r.error) throw r.error; return r.data;
+}
+const forgetOthers = () => { cfg.cursors = { [acct.uid]: cfg.cursors?.[acct.uid] ?? 0 }; cfg.partial = true; };
+// الجهاز عليه جزء من البيانات بس، ولسه الحساب اللي داخل مانزّلش بتاعته (النت فاصل)
+export const partial = () => !!cfg?.partial && !!A.user()?.cloud?.uid && !(cfg.cursors?.[A.user().cloud.uid] > 0);
+// موبايل موظفة: اللي مش من صلاحياتها بيتشال من عليه (الجهاز اتربط بحساب صاحبة المحل، فكل حاجة كانت نزلت).
+// كمبيوتر المحل المشترك مابيتشالش منه حاجة: لو النت فصل صاحبة المحل لازم تلاقي حساباتها.
+async function prune() {
+  if (!acct || acct.role === 'owner' || KIND !== 'phone') return;
+  const who = acct;
+  const sees = seesOf(acct), sig = acct.uid + '|' + [...sees].sort().join(); if (cfg.pruned === sig) return;
+  // الأول بننسى مكان وقوف الباقيين: لو البرنامج اتقفل في نص التنضيف، صاحبة المحل برضو بتنزّل كل حاجة من الأول
+  forgetOthers(); await save();
+  const wait = new Set((await db.all('outbox')).map((o) => o.k)), mine = acct.staffId, ppl = sees.includes('ppl'), money = sees.includes('money'), touched = new Set();
+  const keep = { customers: () => ppl, waits: () => ppl, requests: () => ppl, msgs: () => ppl || sees.includes('set'), idcards: () => ppl || sees.includes('ids'),
+    payments: (p) => money || p.byId === mine || (ppl && !!(p.bookingId || p.customerId)), log: (l) => money || l.byId === mine };
+  for (const [s, ok] of Object.entries(keep)) for (const r of await db.all(s)) if (!ok(r) && !wait.has(s + ':' + r.id)) { await db.delRemote(s, r.id); touched.add(s); }
+  const LITE = ['id', 'no', 'kind', 'status', 'dressId', 'dressCode', 'event', 'pickup', 'ret', 'cleanDays', 'blockTo', 'acc', 'outAt', 'returnedAt', 'createdAt', 'updatedAt'];
+  if (!ppl) for (const b of await db.all('bookings')) if (!b.lite && !wait.has('bookings:' + b.id)) { await db.putRemote('bookings', { ...Object.fromEntries(LITE.filter((k) => k in b).map((k) => [k, b[k]])), lite: true }); touched.add('bookings'); }
+  if (!sees.includes('camp') && !wait.has('meta:campaigns')) await db.delRemote('meta', 'campaigns');
+  if (!money && !sees.includes('count') && !wait.has('meta:drawerCounts')) await db.delRemote('meta', 'drawerCounts');
+  if (!readsCost(who)) for (const d of await db.all('dresses')) if (d.cost != null && !wait.has('dresses:' + d.id)) { await db.costRemote(d.id, null); touched.add('dresses'); }
+  if (!wait.has('meta:staff')) await db.patchRemote('meta', 'staff', (r) => ({ ...r, value: A.dropLocks(r.value, mine) }));
+  cfg.pruned = sig; delete cfg.costs; cfg.reads = { [who.uid]: !!readsCost(who) }; await save();
+  touched.forEach((s) => db.changed(s)); db.changed('meta-remote');
+}
 async function pullFrom(cur, only) {
-  const touched = new Set();
+  const touched = new Set(), uid = acct?.uid;
   let staffCh = false;
   if (!only) await retryMissed(touched);
   // بنرجع شوية لورا: حفظ بدأ قبل التاني وخلص بعده بياخد رقم أقدم، وكان ممكن يفوتنا. (اللي متغيرش مبيتكتبش تاني)
   let from = only ? cur : Math.max(0, cur - 40);
   for (;;) {
-    let q = sb.from('records').select('store,id,data,deleted,seq').eq('shop_id', cfg.shopId).gt('seq', from).order('seq').limit(300);
-    if (only) q = q.eq('store', only);
-    const { data, error } = await q;
-    if (error) throw error;
+    const data = await rows({ from, store: only || null });
+    // اللي داخلة اتغيرت والتنزيل شغال: السطور دي بصلاحيات حد تاني، فمكان الوقوف مايتسجلش باسمها
+    if (!(await sameUser(uid))) throw stop('الحساب اتغير والبيانات بتنزل. هتكمل لوحدها');
     for (const r of data) {
       // سطر واحد بايظ (أو صورة بطاقة مش موجودة على السيرفر) ميوقفش المزامنة كلها: بيتساب ويكمل
       const t = new Set();
@@ -460,7 +518,7 @@ async function pullFrom(cur, only) {
       if (isTeam(r) && t.size) staffCh = true;
       from = r.seq;
     }
-    if (!only && from > cur) { cur = from; cfg.cursors[acct.uid] = cur; await save(); }
+    if (!only && from > cur) { cur = from; cfg.cursors[uid] = cur; await save(); }
     if (data.length < 300) break;
   }
   await save();
@@ -469,10 +527,14 @@ async function pullFrom(cur, only) {
   return cur;
 }
 async function pull() {
-  cfg.cursors = cfg.cursors || {};
+  cfg.cursors = cfg.cursors || {}; cfg.sees = cfg.sees || {};
+  const sees = seesOf(acct);
+  // صلاحيات زادت: اللي ماكانش بيوصلها بينزل من الأول
+  if (cfg.cursors[acct.uid] > 0 && cfg.sees[acct.uid] && !covers(cfg.sees[acct.uid], sees)) { cfg.cursors[acct.uid] = 0; delete cfg.pruned; }
   if (cfg.cursors[acct.uid] == null) {
     // حساب جديد على الجهاز ده: بيكمّل من آخر حتة، وبيجيب تمن الشرا لو مسموحله
-    const start = Math.max(0, ...Object.values(cfg.cursors));
+    // (من آخر حتة وصلها حساب بيشوف كل اللي هي بتشوفه، وإلا من الأول)
+    const start = Math.max(0, ...Object.entries(cfg.cursors).filter(([k]) => covers(cfg.sees[k] || (cfg.old ? null : ['*']), sees)).map(([, v]) => v));
     cfg.cursors[acct.uid] = start;
   }
   // أول مرة الحساب ده يبقى مسموحله بتمن الشرا (أو الصلاحية رجعتله): بينزّل كل الأتمان قبل ما يرفع أي حاجة
@@ -483,7 +545,10 @@ async function pull() {
   }
   // كان على نسخة أقدم ماتعرفش الأنواع الجديدة، فعدّى عليها: بيجيبها مرة واحدة من الأول
   if (cfg.stores !== 2) { if (cfg.cursors[acct.uid] > 0) for (const s of NEW_STORES) await pullFrom(0, s); cfg.stores = 2; await save(); }
+  cfg.sees[acct.uid] = sees; cfg.old = true;
   await pullFrom(cfg.cursors[acct.uid]);
+  if (sees[0] === '*' && cfg.pruned) { delete cfg.pruned; await save(); }
+  await prune();
 }
 
 async function counts() {
@@ -797,15 +862,22 @@ export async function changeCloudPassword(email, old, next) {
 export async function refreshOwner(email, password) {
   if (!connected() || !navigator.onLine) return false;
   await client();
+  // دورة مزامنة لسه شغالة بحساب اللي قبلها: بنستناها، ومفيش واحدة تبدأ في النص
+  for (let i = 0; running && i < 150; i++) await new Promise((r) => setTimeout(r, 100));
+  if (running) return false;
+  running = true;
+  try {
   const { error } = await sb.auth.signInWithPassword({ email: toEmail(email), password });
   if (error) return false;
   try {
     acct = await whoami();
     if (!acct || acct.shopId !== cfg.shopId) return false;
     await push('staff');
-    await pull();
+    // قايمة الموظفين والإعدادات بس. الباقي بينزل بعد ما تدخل
+    await pullFrom(0, 'meta'); db.changed('meta-remote'); await A.settled();
     return true;
   } finally { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); acct = null; }
+  } finally { running = false; }
 }
 
 // جهاز جديد: صاحبة المحل بتدخل باليوزر والباسورد، والجهاز بيجيب كل حاجة
@@ -892,7 +964,7 @@ export async function nextBookingNo(atLeast) {
 // دالة على السيرفر بحساب اللي داخلة. من غير fn = دالة الإشعارات (push.js)
 export async function call(body, fn = '', args = null) {
   if (!connected() || !acct || !sb) throw new Error('محتاجة نت والسحابة متصلة');
-  if (fn) { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(msg(error)); return data; }
+  if (fn) { const { data, error } = await sb.rpc(fn, args); if (error) throw Object.assign(new Error(msg(error)), { code: error.code }); return data; }
   const { data } = await sb.auth.getSession();
   const r = await fetch(`${cfg.url}/functions/v1/push`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.key, Authorization: `Bearer ${data.session?.access_token || ''}` }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error('خدمة الإشعارات مش بترد');

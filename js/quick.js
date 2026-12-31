@@ -1,7 +1,7 @@
 // دوّري في كل حاجة: فستان أو عميلة أو حجز أو شاشة، من مكان واحد. (Ctrl+K على الكمبيوتر)
 import { esc, icon, $, reduced } from './ui.js';
 import { dresses, statusOf, normalizePhone, norm, showPhone } from './store.js';
-import { can, canAny, signedIn } from './auth.js';
+import { can, canAny, seesPeople, signedIn } from './auth.js';
 import { feat } from './store.js';
 import { loadCtx, dressThumb } from './bookui.js';
 import { allBookings, isActive, isLate, BSTATUS } from './bookings.js';
@@ -43,7 +43,7 @@ function find(v) {
     .map((c) => ({ t: c.name || 'من غير اسم', s: showPhone(c.phone), ltr: 1, ic: 'user', to: 'customer/' + c.id })) : [];
   const B = bs.filter((b) => String(b.no) === x.replace('#', '') || norm(b.dressCode).includes(x) || hitC(ctx.customers.get(b.customerId)))
     .sort((a, b) => isActive(b) - isActive(a) || b.createdAt - a.createdAt).slice(0, 5)
-    .map((b) => ({ t: `حجز #${b.no}`, s: `${ctx.customers.get(b.customerId)?.name || ''} · ${b.dressCode} · ${short(b.pickup)}`, ic: 'calendar', pill: isLate(b) ? { tone: 'bad', label: 'متأخر' } : BSTATUS[b.status], to: 'booking/' + b.id }));
+    .map((b) => ({ t: `حجز #${b.no}`, s: [ctx.customers.get(b.customerId)?.name, b.dressCode, short(b.pickup)].filter(Boolean).join(' · '), ic: 'calendar', pill: isLate(b) ? { tone: 'bad', label: 'متأخر' } : BSTATUS[b.status], to: seesPeople() ? 'booking/' + b.id : 'dress/' + b.dressId }));
   return [['الحجوزات', B], ['الفساتين', D], ['العملاء', C], ['شاشات', acts.slice(0, 4)]].filter((g) => g[1].length);
 }
 function paint(v) {

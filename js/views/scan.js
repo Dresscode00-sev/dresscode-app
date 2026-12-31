@@ -6,7 +6,7 @@ import { dresses, statusOf, patchDress, trashed } from '../store.js';
 import { allBookings, isActive } from '../bookings.js';
 import { loadCtx, dressThumb } from '../bookui.js';
 import { readCode } from '../qr.js';
-import { can } from '../auth.js';
+import { can, seesPeople } from '../auth.js';
 import { today, rel } from '../dates.js';
 import { sound } from '../sound.js';
 
@@ -33,7 +33,7 @@ export async function render(el) {
     if (out && hand) acts.push([`#/booking/${out.id}?do=receive`, 'download', 'استلمي الفستان', `من ${who(out)}، رجوعه ${rel(out.ret)}`]);
     if (!out && next && hand && next.pickup <= t) acts.push([`#/booking/${next.id}?do=deliver`, 'upload', 'سلّمي الفستان', `لـ ${who(next)}، استلام ${rel(next.pickup)}`]);
     if (['cleaning', 'alteration'].includes(d.status) && (can('dress.edit') || can('dress.status'))) acts.push(['ready', 'check', d.status === 'cleaning' ? 'خلص تنظيف' : 'خلص تعديل', 'يبقى متاح']);
-    if (next && !acts.some((a) => a[0].includes(next.id))) acts.push([`#/booking/${next.id}`, 'calendar', `الحجز الجاي #${next.no}`, `${who(next)}، ${rel(next.pickup)}`]);
+    if (next && seesPeople() && !acts.some((a) => a[0].includes(next.id))) acts.push([`#/booking/${next.id}`, 'calendar', `الحجز الجاي #${next.no}`, `${who(next)}، ${rel(next.pickup)}`]);
     if (can('booking.create') && d.status !== 'sold') acts.push([`#/booking/new?dress=${d.id}`, 'plus', 'حجز جديد', '']);
     acts.push([`#/dress/${d.id}`, 'dress', 'صفحة الفستان', '']);
     $('#sc-r', el).innerHTML = `<section class="card scan__r"><div class="scan__d"><span>${dressThumb(d, ctx)}</span><div><b class="code">${esc(d.code)}</b><p>${esc([d.name || d.type, d.sizes?.length ? 'مقاس ' + d.sizes.join('، ') : ''].filter(Boolean).join(' · '))}</p><span class="pill t-${statusOf(d.status).tone}">${statusOf(d.status).label}</span></div></div>

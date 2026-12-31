@@ -8,7 +8,7 @@ import { db, uid } from './db.js';
 import { log, money } from './store.js';
 import { PAY, summary } from './bookings.js';
 import { today, addDays, iso } from './dates.js';
-import { user, must, isOwner } from './auth.js';
+import { user, must, can, isOwner } from './auth.js';
 
 export const KIND = {
   rent:     { cash: 1,  rev: 1,  ins: 0,  label: PAY.rent, group: 'in' },
@@ -116,11 +116,13 @@ export async function deleteManual(p) {
 // عدّ الدرج: بنقارن اللي المفروض يبقى موجود باللي اتعدّ فعلاً، ونسجل الفرق
 export async function saveCount({ method, expected, counted, note }) {
   must('money.count');
-  const rec = { id: uid(), at: Date.now(), method, expected, counted, diff: r2(counted - expected), note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
+  // اللي بتعدّ من غير ما تشوف الفلوس: جهازها مش عليه كل الحركات، فالمفروض بيتحسب عند صاحبة المحل (drawerCounts)
+  const blind = !can('money.view');
+  const rec = { id: uid(), at: Date.now(), method, expected: blind ? null : expected, counted, diff: blind ? null : r2(counted - expected), note, by: user()?.name || 'الأدمن', byId: user()?.id || null };
   const all = await db.meta('drawerCounts', []);
   all.unshift(rec);
   await db.setMeta('drawerCounts', all.slice(0, 100));
-  if (rec.diff) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
+  if (rec.diff || blind) import('./push.js').then((p) => p.notify('drawer')).catch(() => {});
   await log('money', rec.id, `عدّ ${method}: اتعدّ ${money(counted)}`); // المفروض والفرق بيظهروا للي بتشوف الفلوس بس (countLog)
   return rec;
 }
@@ -131,7 +133,12 @@ export function countLog(l, counts, full) {
   const c = counts.find((x) => x.id === l.ref);
   return !c || /المفروض/.test(l.text) ? l.text : `${l.text}${c.diff ? `، ${c.diff < 0 ? 'ناقص' : 'زيادة'} ${money(Math.abs(c.diff))}` : '، مظبوط'}`;
 }
-export const drawerCounts = () => db.meta('drawerCounts', []);
+export async function drawerCounts() {
+  const l = await db.meta('drawerCounts', []);
+  if (!can('money.view') || !l.some((c) => c.expected == null)) return l;
+  const ps = (await db.all('payments')).map((p) => ({ ...p, t: p.createdAt || p.at }));
+  return l.map((c) => { if (c.expected != null) return c; const expected = balances(ps.filter((p) => p.t <= c.at), [c.method]).by[c.method] || 0; return { ...c, expected, diff: r2(c.counted - expected) }; });
+}
 
 // قيمة المخزن: تمن الشرا لكل الفساتين اللي لسه عندنا
 export async function stockValue() {
